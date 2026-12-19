@@ -80,7 +80,11 @@ to reproduce the original workload.
 
 Put `--exec` last, followed by the program and its arguments. The CLI
 returns the program's output and status. The guest console is separate.
-The Ruby API can reuse one guest for multiple commands.
+The Ruby API can reuse one guest for multiple commands. Boot waits for
+the bundled shell's first cursor position request before starting commands.
+This avoids competing with login while kwtty drains the last bytes of
+a command. The guest still limits this drain to 50 ms without progress
+after exit. Command output and status come from kwtty over vsock.
 
 ```ruby
 # ruby -Ilib example.rb

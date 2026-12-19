@@ -10,6 +10,7 @@ module Wardite
     # escape sequences or shell quoting are involved in the result.
     class Tty
       PORT = 1022
+      MAX_WRITE = 4096
       attr_reader :events
 
       def initialize(argv, input, user)
@@ -18,8 +19,7 @@ module Wardite
         options << option(5, "") << option(7, user)
         argv.each { |arg| options << option(3, arg) }
         @request = frame(1, options)
-        0.step(input.bytesize - 1, 16_384) { |pos| @request << frame(2, input.byteslice(pos, 16_384)) }
-        @request << frame(7, "")
+        @input = input
         @buffer = +"".b
         @result = Result.new(+"".b, +"".b)
         @events = Queue.new
@@ -28,6 +28,7 @@ module Wardite
       def open = @request
 
       def feed(bytes)
+        outgoing = +"".b
         @buffer << bytes
         while @buffer.bytesize >= 4
           type, flags, n = @buffer.unpack("CCv")
@@ -36,8 +37,15 @@ module Wardite
           @buffer = @buffer.byteslice(4 + n..)
           case type
           when 1
+            raise IOError, "duplicate kwtty OPENED" unless @input
             version, features = payload.unpack("vV")
             raise IOError, "guest lacks kwtty pipes" unless version == 1 && features && (features & 1) == 1
+            # Match kwtty's OPEN/OPENED handshake and maximum DATA size.
+            0.step(@input.bytesize - 1, MAX_WRITE) do |pos|
+              outgoing << frame(2, @input.byteslice(pos, MAX_WRITE))
+            end
+            outgoing << frame(7, "")
+            @input = nil
           when 2 then @result.stdout << payload
           when 8 then @result.stderr << payload
           when 4
@@ -50,7 +58,7 @@ module Wardite
             raise IOError, "unknown critical kwtty frame" if flags.odd?
           end
         end
-        "".b
+        outgoing
       end
 
       def close(reason)
