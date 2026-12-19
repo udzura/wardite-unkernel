@@ -12,7 +12,8 @@ class KernelHost
     @initrd = "".b
     @offset = 0
     @disk = alpine ? File.binread("build/alpine.erofs") : "".b
-    @interactive = console || ENV["WARDITE_UNKERNEL_EXEC"] == "1"
+    @commands = ENV["WARDITE_UNKERNEL_EXEC"] == "1"
+    @interactive = console || @commands
     @stdin_closed = false
     @prev = @target = @fresh = @dead = 0
     @switches = @forks = @reads = @polls = @yields = 0
@@ -103,6 +104,10 @@ class KernelHost
       @output += m.read_bytes(m.read_u32(pos), m.read_u32(pos + 4))
       if @output.include?("\e[6n")
         @ready = true
+        # kwvsock registers much earlier. Running commands alongside the
+        # login shell can exhaust kwtty's 50 ms post-exit drain interval.
+        link = @devices
+        link.send_frame("R", "".b) if link && @commands
         unless @interactive
           @pending = if @disk.empty?
             "uname -srm\necho SPINEL-PROBE-OK\npoweroff -f\n".b
