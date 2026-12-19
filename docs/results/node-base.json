@@ -1,0 +1,256 @@
+{
+  "count": {
+    "wasi_snapshot_preview1.args_sizes_get": 1,
+    "wasi_snapshot_preview1.args_get": 1,
+    "wasi_snapshot_preview1.fd_prestat_get": 1,
+    "wasi_snapshot_preview1.path_open": 1,
+    "wasi_snapshot_preview1.fd_filestat_get": 1,
+    "wasi_snapshot_preview1.fd_read": 5,
+    "wasi_snapshot_preview1.fd_close": 1,
+    "wasi_snapshot_preview1.random_get": 1,
+    "wasi_snapshot_preview1.clock_time_get": 2673,
+    "wasi_snapshot_preview1.fd_write": 474,
+    "unkernel.wasm_switch_to": 425,
+    "unkernel.kw_host_jit_caps": 1,
+    "wasi_snapshot_preview1.sched_yield": 9,
+    "wasi_snapshot_preview1.poll_oneoff": 77,
+    "unkernel.wasm_driver_fb_init": 1,
+    "unkernel.wasm_driver_virtio_init": 1,
+    "unkernel.wasm_driver_serial_init": 1,
+    "unkernel.wasm_driver_block_info": 1,
+    "unkernel.wasm_driver_shm_init": 1,
+    "unkernel.wasm_driver_net_init": 1,
+    "unkernel.wasm_driver_usb_init": 1,
+    "unkernel.wasm_driver_input_init": 1,
+    "unkernel.wasm_driver_camera_init": 1,
+    "unkernel.wasm_driver_bt_init": 1,
+    "unkernel.wasm_driver_sound_init": 1,
+    "unkernel.wasm_driver_vsock_init": 1,
+    "unkernel.wasm_driver_console_size": 31,
+    "wasi_snapshot_preview1.proc_exit": 1
+  },
+  "stats": {
+    "fd_read fd=4": 1,
+    "wasm_switch_to new=1,dead=0": 65,
+    "wasm_switch_to new=0,dead=0": 322,
+    "poll_oneoff sync": 36,
+    "wasm_switch_to new=0,dead=1": 38,
+    "poll_oneoff async": 41,
+    "fd_read fd=0": 4
+  },
+  "clocks": {
+    "0": 1,
+    "1": 2672
+  },
+  "exportsCalled": {
+    "_start": 1,
+    "ret_from_fork": 65
+  },
+  "calls": [
+    [
+      "wasi_snapshot_preview1.args_sizes_get",
+      [
+        "69552",
+        "69556"
+      ],
+      "0"
+    ],
+    [
+      "wasi_snapshot_preview1.args_get",
+      [
+        "69568",
+        "67504"
+      ],
+      "0"
+    ],
+    [
+      "wasi_snapshot_preview1.fd_prestat_get",
+      [
+        "3",
+        "69824"
+      ],
+      "0"
+    ],
+    [
+      "wasi_snapshot_preview1.path_open",
+      [
+        "3",
+        "1",
+        "78570",
+        "6",
+        "0",
+        "2097154",
+        "0",
+        "0",
+        "69832"
+      ],
+      "0"
+    ],
+    [
+      "wasi_snapshot_preview1.fd_filestat_get",
+      [
+        "4",
+        "69840"
+      ],
+      "0"
+    ],
+    [
+      "wasi_snapshot_preview1.fd_read",
+      [
+        "4",
+        "1774720",
+        "1",
+        "1774728"
+      ],
+      "0"
+    ],
+    [
+      "wasi_snapshot_preview1.fd_close",
+      [
+        "4"
+      ],
+      "0"
+    ],
+    [
+      "wasi_snapshot_preview1.random_get",
+      [
+        "67472",
+        "32"
+      ],
+      "0"
+    ],
+    [
+      "wasi_snapshot_preview1.clock_time_get",
+      [
+        "0",
+        "1",
+        "1774736"
+      ],
+      "0"
+    ],
+    [
+      "wasi_snapshot_preview1.fd_write",
+      [
+        "1",
+        "1774720",
+        "1",
+        "1774728"
+      ],
+      "0"
+    ],
+    [
+      "unkernel.wasm_switch_to",
+      [
+        "1025792",
+        "12868992",
+        "1",
+        "0"
+      ],
+      "[object Promise]"
+    ],
+    [
+      "unkernel.kw_host_jit_caps",
+      [],
+      "0"
+    ],
+    [
+      "wasi_snapshot_preview1.sched_yield",
+      [],
+      "[object Promise]"
+    ],
+    [
+      "wasi_snapshot_preview1.poll_oneoff",
+      [
+        "1774800",
+        "1774896",
+        "2",
+        "1774960"
+      ],
+      "0"
+    ],
+    [
+      "unkernel.wasm_driver_fb_init",
+      [],
+      "-19"
+    ],
+    [
+      "unkernel.wasm_driver_virtio_init",
+      [
+        "0"
+      ],
+      "0"
+    ],
+    [
+      "unkernel.wasm_driver_serial_init",
+      [],
+      "-19"
+    ],
+    [
+      "unkernel.wasm_driver_block_info",
+      [
+        "0",
+        "12844032"
+      ],
+      "-19"
+    ],
+    [
+      "unkernel.wasm_driver_shm_init",
+      [
+        "280"
+      ],
+      "-19"
+    ],
+    [
+      "unkernel.wasm_driver_net_init",
+      [
+        "12844032"
+      ],
+      "-1"
+    ],
+    [
+      "unkernel.wasm_driver_usb_init",
+      [],
+      "-19"
+    ],
+    [
+      "unkernel.wasm_driver_input_init",
+      [],
+      "-19"
+    ],
+    [
+      "unkernel.wasm_driver_camera_init",
+      [],
+      "-19"
+    ],
+    [
+      "unkernel.wasm_driver_bt_init",
+      [],
+      "-19"
+    ],
+    [
+      "unkernel.wasm_driver_sound_init",
+      [],
+      "-19"
+    ],
+    [
+      "unkernel.wasm_driver_vsock_init",
+      [
+        "3",
+        "32448"
+      ],
+      "-19"
+    ],
+    [
+      "unkernel.wasm_driver_console_size",
+      [],
+      "0"
+    ],
+    [
+      "wasi_snapshot_preview1.proc_exit",
+      [
+        "0"
+      ],
+      "[object Promise]"
+    ]
+  ]
+}

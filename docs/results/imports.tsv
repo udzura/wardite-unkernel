@@ -1,0 +1,88 @@
+variant	function	signature	Node base calls	Node Alpine calls
+UP/SMP	unkernel.wasm_switch_to	(i64, i64, i32, i32) -> i64	425	668
+UP/SMP	unkernel.wasm_snapshot_point	(i32, i64, i64, i64) -> i32	0	0
+UP/SMP	wasi_snapshot_preview1.random_get	(i32, i32) -> i32	1	1
+UP/SMP	unkernel.wasm_dump_stacktrace	(i64, i64) -> nil	0	0
+UP/SMP	wasi_snapshot_preview1.clock_time_get	(i32, i64, i32) -> i32	2673	4091
+UP/SMP	wasi_snapshot_preview1.proc_exit	(i32) -> nil	1	1
+UP/SMP	wasi_snapshot_preview1.fd_write	(i32, i32, i32, i32) -> i32	474	494
+UP/SMP	wasi_snapshot_preview1.fd_read	(i32, i32, i32, i32) -> i32	5	7
+UP/SMP	wasi_snapshot_preview1.poll_oneoff	(i32, i32, i32, i32) -> i32	77	104
+UP/SMP	wasi_snapshot_preview1.sched_yield	() -> i32	9	13
+UP/SMP	wasi_snapshot_preview1.args_sizes_get	(i32, i32) -> i32	1	1
+UP/SMP	wasi_snapshot_preview1.args_get	(i32, i32) -> i32	1	1
+UP/SMP	wasi_snapshot_preview1.fd_prestat_get	(i32, i32) -> i32	1	1
+UP/SMP	wasi_snapshot_preview1.path_open	(i32, i32, i32, i32, i32, i64, i64, i32, i32) -> i32	1	1
+UP/SMP	wasi_snapshot_preview1.fd_close	(i32) -> i32	1	1
+UP/SMP	wasi_snapshot_preview1.fd_filestat_get	(i32, i32) -> i32	1	1
+UP/SMP	unkernel.wasm_driver_fb_init	() -> i64	1	1
+UP/SMP	unkernel.wasm_driver_fb_mode	() -> i32	0	0
+UP/SMP	unkernel.wasm_driver_fb_attach	(i64, i32, i32, i32, i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_virtio_init	(i32) -> i32	1	1
+UP/SMP	unkernel.wasm_driver_virtio_features	(i32) -> i64	0	0
+UP/SMP	unkernel.wasm_driver_virtio_set_features	(i32, i64) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_virtio_config	(i32, i32, i64, i32, i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_virtio_status	(i32, i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_virtio_queue_max	(i32, i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_virtio_queue_set	(i32, i32, i32, i64, i64, i64) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_virtio_interrupt	(i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_virtio_notify	(i32, i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_console_size	() -> i32	31	40
+UP/SMP	unkernel.wasm_driver_serial_init	() -> i32	1	1
+UP/SMP	unkernel.wasm_driver_serial_set_signals	(i32, i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_serial_status	(i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_serial_read	(i32, i64, i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_serial_write	(i32, i64, i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_serial_open	(i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_serial_close	(i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_serial_config	(i32, i32, i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_block_info	(i32, i64) -> i32	1	2
+UP/SMP	unkernel.wasm_driver_block_reap	() -> i64	0	0
+UP/SMP	unkernel.wasm_driver_block_submit	(i64) -> i32	0	27
+UP/SMP	unkernel.wasm_driver_shm_init	(i32) -> i32	1	1
+UP/SMP	unkernel.wasm_driver_shm_request	(i64, i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_shm_reply	(i32, i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_shm_detach	(i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_shm_attach	(i32, i32, i32, i64, i64, i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_net_init	(i64) -> i64	1	1
+UP/SMP	unkernel.wasm_driver_net_rx_len	() -> i64	0	0
+UP/SMP	unkernel.wasm_driver_net_recv	(i64, i64) -> i64	0	0
+UP/SMP	unkernel.wasm_driver_net_send	(i64, i64) -> i64	0	0
+UP/SMP	unkernel.wasm_driver_usb_init	() -> i32	1	1
+UP/SMP	unkernel.wasm_driver_usb_port	(i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_usb_cancel	(i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_usb_port_op	(i32, i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_usb_reap	(i64, i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_usb_changed	() -> i32	0	0
+UP/SMP	unkernel.wasm_driver_usb_submit	(i64) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_input_init	() -> i64	1	1
+UP/SMP	unkernel.wasm_driver_input_read	(i64, i64) -> i64	0	0
+UP/SMP	unkernel.wasm_driver_input_state	(i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_camera_init	() -> i64	1	1
+UP/SMP	unkernel.wasm_driver_camera_frame	(i64, i64, i64, i64) -> i64	0	0
+UP/SMP	unkernel.wasm_driver_camera_stream	(i32, i32, i32, i32, i32, i32, i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_bt_init	() -> i32	1	1
+UP/SMP	unkernel.wasm_driver_bt_status	() -> i32	0	0
+UP/SMP	unkernel.wasm_driver_bt_info	(i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_bt_rx_len	(i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_bt_recv	(i32, i64, i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_bt_open	(i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_bt_close	(i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_bt_send	(i32, i64, i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_sound_init	() -> i64	1	1
+UP/SMP	unkernel.wasm_driver_sound_capture_event	(i32, i32, i32, i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_sound_event	(i32, i32, i32, i32) -> nil	0	0
+UP/SMP	unkernel.wasm_driver_sound_read	(i64, i64) -> i64	0	0
+UP/SMP	unkernel.wasm_driver_sound_write	(i64, i64) -> i64	0	0
+UP/SMP	unkernel.wasm_driver_vsock_init	(i32, i32) -> i32	1	1
+UP/SMP	unkernel.wasm_driver_vsock_send	(i64, i64, i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_vsock_rx_len	() -> i32	0	0
+UP/SMP	unkernel.wasm_driver_vsock_recv	(i64, i32) -> i32	0	0
+UP/SMP	unkernel.wasm_driver_vsock_keep	(i32, i32) -> i32	0	0
+UP/SMP	unkernel.kw_host_jit_caps	() -> i32	1	1
+UP/SMP	unkernel.kw_host_jit_free	(i32) -> nil	0	0
+UP/SMP	unkernel.kw_host_jit_compile	(i64, i64, i32, i32) -> i32	0	0
+SMP	unkernel.wasm_cpu_start	(i32, i64) -> i32	-	-
+SMP	unkernel.wasm_stack_drop	(i64) -> nil	-	-
+SMP	unkernel.wasm_init_flag	() -> i64	-	-
+SMP	unkernel.wasm_cpu_count	() -> i32	-	-

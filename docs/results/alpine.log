@@ -1,0 +1,103 @@
+[host] spinel Wardite 1.4.1, kw_abi_version=7
+[    0.000000] Linux version 7.3.8+ (unkernel@unkernel) (Ubuntu clang version 22.1.8 (++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80), LLD 22.1.8 (https://github.com/llvm/llvm-project.git 7e959b5dadcfdde3162f33655eb8ee05d0817873)) #bdb9ff8723eb Tue Dec  8 09:12:39 UTC 2026
+[    0.000000] random: crng init done
+[    0.000000] Zone ranges:
+[    0.000000]   Normal   [mem 0x0000000000010000-0x0000000007ffffff]
+[    0.000000] Movable zone start for each node
+[    0.000000] Early memory node ranges
+[    0.000000]   node   0: [mem 0x0000000000010000-0x0000000007ffffff]
+[    0.000000] Initmem setup node 0 [mem 0x0000000000010000-0x0000000007ffffff]
+[    0.000000] On node 0, zone Normal: 16 pages in unavailable ranges
+[    0.000000] Kernel command line: console=hvc0 rdinit=/init
+[    0.000000] printk: log buffer data + meta data: 131072 + 458752 = 589824 bytes
+[    0.000000] Dentry cache hash table entries: 16384 (order: 5, 131072 bytes, linear)
+[    0.000000] Inode-cache hash table entries: 8192 (order: 4, 65536 bytes, linear)
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 32752
+[    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[    0.000000] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1
+[    0.000000] NR_IRQS: 32
+[    0.000000] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns
+[    0.000009] sched_clock: 64 bits at 1000MHz, resolution 1ns, wraps every 4398046511103ns
+[    0.000068] clocksource: wasm_clock: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns
+[    0.002866] printk: legacy console [hvc0] enabled
+[    0.005593] pid_max: default: 32768 minimum: 301
+[    0.007777] landlock: Up and running.
+[    0.009770] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.009913] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.018208] VFS: Finished mounting rootfs on nullfs
+[    0.084316] kwemu: features fp asimd aes pmull sha1 sha2 crc32 atomics cpuid jscvt sha3 asimddp sha512 (kwemu implements 0x3ff, enabled 0x3ff)
+[    0.091050] Memory: 115724K/131008K available (0K kernel code, 673K rwdata, 884K rodata, 24K init, 9540K bss, 14720K reserved, 0K cma-reserved)
+[    0.104969] devtmpfs: initialized
+[    0.111936] posixtimers hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.112255] futex hash table entries: 256 (6144 bytes on 1 NUMA nodes, total 6 KiB, linear).
+[    0.115149] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.132343] usbcore: registered new interface driver usbfs
+[    0.132730] usbcore: registered new interface driver hub
+[    0.132931] usbcore: registered new device driver usb
+[    0.133201] videodev: Linux video capture interface: v2.00
+[    0.133476] Advanced Linux Sound Architecture Driver Initialized.
+[    0.142824] Bluetooth: Core ver 2.22
+[    0.143117] NET: Registered PF_BLUETOOTH protocol family
+[    0.143207] Bluetooth: HCI device and connection manager initialized
+[    0.143365] Bluetooth: HCI socket layer initialized
+[    0.143458] Bluetooth: L2CAP socket layer initialized
+[    0.143575] Bluetooth: SCO socket layer initialized
+[    0.144325] clocksource: Switched to clocksource wasm_clock
+[    0.155419] NET: Registered PF_INET protocol family
+[    0.156273] IP idents hash table entries: 2048 (order: 2, 16384 bytes, linear)
+[    0.160583] tcp_listen_portaddr_hash hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.160771] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    0.160910] TCP established hash table entries: 1024 (order: 1, 8192 bytes, linear)
+[    0.161098] TCP bind hash table entries: 1024 (order: 2, 16384 bytes, linear)
+[    0.161294] TCP: Hash tables configured (established 1024 bind 1024)
+[    0.162052] UDP hash table entries: 256 (order: 2, 16384 bytes, linear)
+[    0.163073] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    0.171364] Unpacking initramfs...
+[    0.188710] workingset: timestamp_bits=62 (anon: 57) max_order=15 bucket_order=0 (anon: 0)
+[    0.192333] squashfs: version 4.0 (2009/01/31) Phillip Lougher
+[    0.193425] fuse: init (API version 7.46)
+[    0.194140] 9p: Installing v9fs 9p2000 file system support
+[    0.198009] io scheduler mq-deadline registered
+[    0.198134] io scheduler kyber registered
+[    0.198467] kwfb: no host display
+[    0.255161] kwblk: wda: 3 MiB, ro
+[    0.276276] loop: module loaded
+[    0.278176] zram: Added device: zram0
+[    0.278298] kwshm: no host shm
+[    0.279008] kwnet: no host network
+[    0.279572] tun: Universal TUN/TAP device driver, 1.6
+[    0.281393] usbcore: registered new interface driver ch341
+[    0.281562] usbserial: USB Serial support registered for ch341-uart
+[    0.281758] usbcore: registered new interface driver cp210x
+[    0.281927] usbserial: USB Serial support registered for cp210x
+[    0.282120] usbcore: registered new interface driver ftdi_sio
+[    0.282296] usbserial: USB Serial support registered for FTDI USB Serial Device
+[    0.282501] usbcore: registered new interface driver pl2303
+[    0.282665] usbserial: USB Serial support registered for pl2303
+[    0.282901] kwinput: no host input
+[    0.285102] kwcam: no host camera
+[    0.286919] kwsnd: no host audio
+[    0.290558] NET: Registered PF_PACKET protocol family
+[    0.291491] 9pnet: Installing 9P2000 support
+[    0.292292] NET: Registered PF_VSOCK protocol family
+[    0.292539] kwvsock: no host vsock
+[    0.304361] registered taskstats version 1
+[    0.353594] Freeing initrd memory: 1572K
+[    0.357067] ALSA device list:
+[    0.357163]   No soundcards found.
+[    0.359806] Freeing unused kernel image (initmem) memory: 24K
+[    0.359924] This architecture does not have kernel memory protection.
+[    0.360191] Run /init as init process
+[    1.561999] erofs (device wda): mounted with root inode @ nid 128.
+Welcome to Alpine Linux v3.24 on unkernel (aarch64)
+~ ⇒ uname -srm
+Linux 7.3.8+ aarch64
+~ ⇒ cat /etc/alpine-release
+3.24.4
+~ ⇒ id
+uid=1000(user) gid=1000(user) groups=10(wheel),18(audio),23(input),27(video),100(users),1000(user)
+~ ⇒ echo SPINEL-PROBE-OK
+SPINEL-PROBE-OK
+~ ⇒ sudo poweroff -f
+[    8.114937] reboot: Power down
+[host] exit=0 switches=873 forks=98 polls=218 yields=137 block_reads=27

@@ -1,0 +1,44 @@
+Official binaries (macOS arm64)
+80c0cd7a781b96b04dd6d42c1bfb1642db04735db57374c3670822ba1c0dc751  wardite-v1.4.1-aarch64-macos.13.0.gz
+ef3babba95b3a8c1c2a80c98b52f5c66a186278dcf8bea2f20bc3d6d4299f444  wardite
+462be42ae29e3b0797dbb49fd55bf1a092d8b7f31c4dcd781c42038edd52d61b  unkernel.wasm
+00c447f7a6ff672b773d002b7e917982f436cf188a5a858f680d78798e084b69  unkernel-up.wasm
+39989e29104ca630eeeecc370f903150cbed52e8d14d886deb19db63293f3c49  unkernel-smp.wasm
+562fe5903b78ff621cb06ba89c16a07a62eb951fbbad3a2873975a09541c28bc  alpine.erofs
+wardite 1.4.1
++ wasm-tools validate unkernel.wasm
+exit=0
++ ./wardite unkernel.wasm
+module unkernel not found (NameError)
+exit=1
++ wasm-tools validate unkernel-up.wasm
+exit=0
++ ./wardite unkernel-up.wasm
+module unkernel not found (NameError)
+exit=1
++ wasm-tools validate unkernel-smp.wasm
+exit=0
++ ./wardite unkernel-smp.wasm
+shared/memory64/custom-page memory limits are not supported (Wardite::LoadError)
+exit=1
++ ./wardite --no-wasi --invoke _start unkernel.wasm
+module unkernel not found (NameError)
+exit=1
++ wasm-tools parse sched_yield.wat -o sched_yield.wasm
++ ./wardite --invoke probe sched_yield.wasm
+unknown WASI import sched_yield (Wardite::LoadError)
+exit=1
++ wasm-tools parse poll_oneoff.wat -o poll_oneoff.wasm
++ ./wardite --invoke probe poll_oneoff.wasm
+return value: I32(52)
+exit=0
++ wasm-tools parse importmem.wat -o importmem.wasm
++ ./wardite --invoke probe importmem.wasm
+unknown import (Wardite::LinkError)
+exit=1
++ WARDITE_MIR_WORKERS=1 ./wardite --compile-wmir output.wmir unkernel.wasm
+exit=0
+ 103705018 output.wmir
++ ./wardite output.wmir
+module unkernel not found (NameError)
+exit=1

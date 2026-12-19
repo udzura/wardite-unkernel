@@ -1,0 +1,102 @@
+# unkernel を Wardite / Spinel で起動する
+
+macOS arm64 で、配布版の `unkernel.wasm` から **BusyBox と Alpine Linux 3.24.4 のシェルが起動した**。どちらもゲストで `uname -srm` が `Linux 7.3.8+ aarch64` を返し、電源断後に終了コード 0 を確認した。Alpine では `id` が `uid=1000(user)` を返した。自動試験に加え、Alpine では端末からの手入力も確認した。
+
+[Wardite v1.4.1](https://github.com/udzura/wardite/releases/tag/v1.4.1)（`00e126f`）のライブラリを [host.rb](../host.rb) と共に、リポジトリ指定の [Spinel a6454297](https://github.com/matz/spinel/commit/a6454297079f25e7d1d4d0d094ffdd45b3d9ac0b) でネイティブ実行ファイル `build/wardite-unkernel` にコンパイルした。Wardite 本体とゲストのバイナリは無変更。起動時には Node.js も CRuby も使わない。配布版の `wardite` コマンド単体ではホストが不足してリンクに失敗する。
+
+## 再現手順
+
+Apple Silicon の macOS で Xcode Command Line Tools を用意し、このリポジトリのルートから実行する。Wardite 本体のチェックアウトやグローバルな gem のインストールは不要。
+
+```sh
+./run base
+./run alpine
+```
+
+`run` は [unkernel v0.3.0-261211-8c60aa6](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6) のカーネルと、Alpine の場合は `alpine.erofs` を使用する。不足しているファイルは公式リリースから取得し、毎回 SHA-256 を検証する。npm の同バージョンに入っている `dist/unkernel.wasm` と公式リリース版はバイト単位で同一。`unkernel.names` はこのバージョンが要求する `unkernel` モジュールの関数名一覧。
+
+ゲストのプロンプトを検知すると自動入力が始まる。`uname` の結果、Alpine なら `3.24.4` と `uid=1000(user)`、独立した行の `SPINEL-PROBE-OK`、`reboot: Power down` と最後の `[host] exit=0` を確認する。[BusyBox のログ](results/base.log) と [Alpine のログ](results/alpine.log) に実行例がある。切り替え回数などは試行ごとに変わる。
+
+### 対話確認
+
+```sh
+./run alpine --console
+```
+
+Alpine のプロンプトが出たら、**ゲストのシェル内**で次を実行する。最後のコマンドでゲストが終了する。
+
+```sh
+uname -srm
+cat /etc/alpine-release
+id
+sudo poweroff -f
+```
+
+`./run base --console` の場合はゲストの root として起動する。終了にはゲストで `poweroff -f` を使う。対話モードはホストの端末設定を一時変更し、終了時に戻す。入力のリダイレクトも可能。標準入力の EOF だけではゲストを終了しない。
+
+### ビルドと自動判定
+
+初回は `./run` が [build.sh](../build.sh) を呼ぶ。Wardite 1.4.1、Spinel とパーサーのソースを `build/` に取得し、コンパイラとホストを並列数 2 でビルドする。コンパイル時の一部のインライン RBS に関する警告は `build/compile.log` に残る。ホストを再ビルドするには `./build.sh` を使う。
+
+`./script/test` は Ruby から両方のゲストを起動する。各 600 秒のタイムアウトを設け、カーネル情報、シェルでのコマンド実行結果、電源断、終了コード、ブロック読み取りの有無を検査する。結果は `build/base.log`、`build/alpine.log` に書き出す。ここでの Ruby はテストの実行と判定を担当する。ゲストの実行は Spinel バイナリが担当する。
+
+## 標準 CLI で何が足りないか
+
+[公式バイナリでの実行記録](results/cli.log) に各ファイルの SHA-256 と終了コードを記録した。ここでは [Wardite のリリース](https://github.com/udzura/wardite/releases/tag/v1.4.1) から `wardite-v1.4.1-aarch64-macos.13.0.gz` を取得して `build/wardite` に展開し、実行権限を付けたものを使う。`./run base` で取得済みのカーネルを渡す。
+
+```sh
+./build/wardite build/unkernel.wasm
+./build/wardite --no-wasi --invoke _start build/unkernel.wasm
+```
+
+`unkernel.wasm` と `unkernel-up.wasm` はいずれも `module unkernel not found (NameError)` で終了する。`--compile-wmir` では仮の import で 15,849 個の定義関数を変換できる。変換後のファイルも実行時は実ホストのリンクが必要。`unkernel-smp.wasm` はそれより前に共有メモリの読み込みで止まる。3 ファイルとも `wasm-tools validate` は成功した。
+
+| 必要な処理 | 標準 CLI の状態と検証用ホストの対応 |
+|---|---|
+| インスタンス化 | [CLI](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/cli/cli.rb#L130) は任意の `import_object` を渡さない。ライブラリの [HashModule とメモリのリンク](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite.rb#L461) を使って `env.memory`、`unkernel`、`wasi_snapshot_preview1` を渡す。専用の WASI が[既定の実装](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/load.rb#L645)で上書きされないよう `enable_wasi: false` を指定する。 |
+| メモリと起動データ | UP は Wasm32 の非共有メモリを要求する。宣言は最小 175、最大 65,536 ページ。ゲスト用に 2,048 ページ（128 MiB）を固定で提供。`--memsize` はリンク後に grow するので import を満たせない。[標準ローダー](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/load.rb#L1444) はカスタムセクションを読み飛ばすため、ホスト側で `unkernel.cmdline` を argv に、`unkernel.initrd` を仮想のプリオープンディレクトリ内の `initrd` として渡す。 |
+| タスク切り替え | [公式ホスト](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) は JSPI を使う。検証用ホストは [Spinel の Fiber](../host.rb#L41) で同一インスタンスの `_start` と `ret_from_fork(prev, next)` を実行する。`wasm_switch_to` で中断し、既存タスクなら保存した Fiber を再開、新規なら Fiber を作成する。終了したタスクは再開しない。復帰値は自分に切り替えたタスクのポインタ。 |
+| WASI Preview 1 | カーネルは 13 関数を使用。[標準 WASI](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/wasi.rb#L64) には `sched_yield` がなく、`poll_oneoff` は [ENOSYS](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/wasi.rb#L255)（52）を返す。前者はこの同期構成で成功を返し、後者は標準入力と相対タイマーを処理する。入力なしの `fd_read` は AGAIN。時刻・乱数・argv・出力に既存の Wardite 実装を利用。終了は `proc_exit` の値を返す。[公式 WASI](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/wasi.ts#L488-L537) と異なり、汎用の非同期イベントループは持たない。 |
+| デバイスと JIT | UP の `unkernel` 関数は 70 個。内訳はドライバ 64 個、タスク切り替え・スナップショット・スタックトレース各 1 個、kwemu JIT 3 個。未接続のデバイスは個別の probe 規約に従って不在とし、使わない関数は呼ばれたらエラーにする。`kw_host_jit_caps` は 0 を返してゲスト CPU の JIT を無効化。Wardite の MIR JIT もオフ。 |
+| Alpine のルート FS | [kwblk](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/block.ts#L291-L372) に従い `block_info`、`block_submit`、`block_reap` を提供し、読み取り専用のイメージを `/dev/wda` として接続する。読み取りはすべて同期完了。BusyBox のみなら不要。ホストディレクトリのマウントや永続化はしない。 |
+
+[全関数のシグネチャ一覧](results/imports.tsv) には比較用に Node.js 26.12.1 の公式ホストで観測した呼び出し回数も収録した。これは Spinel の回数とは別の記録。[BusyBox](results/node-base.json) で 28 種類、[Alpine](results/node-alpine.json) で 29 種類の関数が実際に呼ばれた。メモリの import は表の外に 1 個ある。呼び出されない関数にもリンク時の登録は必要になる。
+
+### 不足機能の個別再現
+
+```sh
+bin=./build/wardite
+for name in sched_yield poll_oneoff importmem; do
+  wasm-tools parse "probes/$name.wat" -o "build/$name.wasm"
+  "$bin" --invoke probe "build/$name.wasm"
+done
+```
+
+順に `unknown WASI import sched_yield`、`I32(52)`、`unknown import` となる。`poll_oneoff` の 52 はゲストへの errno で、プロセスの終了コードは 0。
+
+### Node.js 版との比較
+
+[probes/trace.cjs](../probes/trace.cjs) は公式 SDK のホスト呼び出しを記録する。比較に使った Node.js は 26.12.1。リポジトリのルートで `./run alpine` を一度実行してから、次の手順で追試できる。`build/trace.json` に結果が保存される。
+
+```sh
+mkdir -p build/reference
+(
+  cd build/reference
+  npm pack --ignore-scripts unkernel@0.3.0-261211-8c60aa6
+  tar -xzf unkernel-0.3.0-261211-8c60aa6.tgz
+)
+cmp build/unkernel.wasm build/reference/package/dist/unkernel.wasm
+node --require ./probes/trace.cjs build/reference/package/dist/cli.mjs \
+  --kernel ./build/unkernel.wasm --distro ./build/alpine.erofs \
+  --cpus 1 --mem 128 --no-net --no-jit --no-vsock --stats --timeout 15 \
+  --input '{2}uname -srm\n{1}cat /etc/alpine-release\n{1}id\n{1}sudo poweroff -f\n'
+```
+
+[results/](results/) は初回の検証記録。端末ログから表示制御コードを除去し、改行を LF に統一した。両ホストで入力のタイミングが異なるため、この記録から速度を比較することはできない。
+
+## 対応範囲を広げる場合
+
+- **単一 CPU の配布 CLI 対応**には、上記のホストを選択できる入口が要る。専用の実行ファイルとして分けてもよい。VM の命令追加なしに今回の範囲は動いた。長時間運用ではタスク終了時の Fiber 解放、[VM のフレーム管理](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/efflorescence/vm.rb#L713-L744) とプロファイル、各種異常終了を検証する必要がある。今回の試験は短時間のシェル操作に限る。
+- **SMP** は最小 185 ページの shared memory32 を要求する。[共有メモリの読み込み](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/load.rb#L920)、共有ストレージ、[実バイナリに含まれる 40 種のアトミック命令](results/smp-atomics.txt)（load/store、RMW、比較交換、wait32/notify）、CPU ごとのインスタンスとタスク管理、CPU 間割り込み・同期が必要。追加の import は `wasm_init_flag`、`wasm_cpu_count`、`wasm_cpu_start`、`wasm_stack_drop`。`kw_secondary_entry` 等の呼び出しもホストが担う。バンドルから自動選択するなら `unkernel.kernel.smp.kwpatch` の適用も要る。配布の UP と SMP はともに memory32。
+- **オプション機能**には別途ホスト実装が必要。ネットワーク、永続ディスク、画面・音声、入力、vsock、共有メモリデバイス、USB 等は未接続。非同期デバイスには完了通知・割り込み・待機解除が要る。[kwemu JIT](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/jit.ts#L6-L38) には生成 Wasm の動的ロードとメモリ・テーブル共有、関数スロットの差し替え・復元が必要。スナップショットにはタスクの停止と `wasm_snapshot_point`、`kw_resume` 等の協調が要る。
+- **対象リビジョン**はリリースの `8c60aa6`。調査時の [main 580e63d](https://github.com/pithings/unkernel/blob/580e63d925668f3bd7c76a6a65b7dadba471d7f6/js/core/kernel.ts#L1297-L1298) は `wasm_sync_begin` と `wasm_sync_end` を追加している。main のカーネル再ビルドと起動は未検証。
