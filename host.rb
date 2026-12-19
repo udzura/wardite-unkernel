@@ -247,6 +247,22 @@ class KernelHost
     link = @devices
     uk.register_function(:wasm_driver_block_reap, -> (_s, _a) { link ? link.reap : 0 })
 
+    if link && features.include?("net")
+      uk.register_function(:wasm_driver_net_init, -> (s, a) {
+        s.memories.fetch(0).write_bytes(a[0].value.to_i, [2, 0, 0, 0, 0, 15].pack("C6"))
+        0
+      })
+      uk.register_function(:wasm_driver_net_send, -> (s, a) {
+        length = a[1].value.to_i
+        link.send_frame("N", s.memories.fetch(0).read_bytes(a[0].value.to_i, length)) if length <= 65549
+        length
+      })
+      uk.register_function(:wasm_driver_net_rx_len, -> (_s, _a) { link.net_length })
+      uk.register_function(:wasm_driver_net_recv, -> (s, a) {
+        link.net_receive(s.memories.fetch(0), a[0].value.to_i, a[1].value.to_i)
+      })
+    end
+
     if link && features.include?("vsock")
       uk.register_function(:wasm_driver_vsock_init, -> (_s, a) {
         link.send_frame("S", [a[0].value.to_i, a[1].value.to_i].pack("V2"))

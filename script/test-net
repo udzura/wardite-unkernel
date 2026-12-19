@@ -1,0 +1,27 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "socket"
+require_relative "../lib/wardite/unkernel"
+
+TCPServer.open("127.0.0.1", 0) do |server|
+  port = server.local_address.ip_port
+  thread = Thread.new do
+    client = server.accept
+    raise "unexpected request" unless client.gets.start_with?("GET /probe ")
+    while (line = client.gets) && line != "\r\n"
+    end
+    client.write("HTTP/1.0 200 OK\r\nContent-Length: 9\r\n\r\nK W N E T")
+    client.close
+  end
+  Wardite::Unkernel.boot(guest: "alpine", net: :loopback) do |linux|
+    address = linux.exec("ip", "-4", "addr", "show", "dev", "eth0")
+    raise "no DHCP address: #{address}" unless address.stdout.include?("10.0.2.15")
+    dns = linux.exec("cat", "/etc/resolv.conf")
+    raise "DNS configuration missing" unless dns.stdout.include?("10.0.2.3")
+    response = linux.exec("wget", "-T", "10", "-qO-", "http://10.0.2.2:#{port}/probe", timeout: 35)
+    raise "HTTP: #{response}" unless response.success? && response.stdout == "K W N E T"
+    thread.value
+    puts "DHCP, DNS configuration and HTTP round trip OK"
+  end
+end

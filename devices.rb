@@ -15,6 +15,7 @@ class DeviceLink
     @irq = 0
     @buffer = "".b
     @vsock = [] #: Array[String]
+    @network = [] #: Array[String]
   end
 
   def initialize(template)
@@ -67,6 +68,18 @@ class DeviceLink
     @pending[p] = op == 0 ? addresses + lengths : []
     send_frame("B", data)
     1
+  end
+
+  def net_length
+    @network.empty? ? 0 : @network.fetch(0).bytesize
+  end
+
+  # @rbs m: Wardite::Memory
+  def net_receive(m, addr, max)
+    packet = @network.shift
+    return 0 unless packet
+    m.write_bytes(addr, packet.byteslice(0, max).to_s) if addr != 0
+    packet.bytesize
   end
 
   def vsock_length
@@ -126,6 +139,11 @@ class DeviceLink
       body = @buffer.byteslice(5, length).to_s
       @buffer = @buffer.byteslice(5 + length, @buffer.bytesize).to_s
       case tag
+      when 78 # N
+        if @network.size < 256
+          @network << body
+          raise_irq(m, 2)
+        end
       when 86 # V
         @vsock << body
         raise_irq(m, 6)

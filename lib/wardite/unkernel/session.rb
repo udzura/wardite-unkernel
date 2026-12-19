@@ -10,11 +10,12 @@ module Wardite
     class Session
       ROOT = File.expand_path("../../..", __dir__)
 
-      def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, commands: false, timeout: 600, log: File::NULL)
+      def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false, commands: false, timeout: 600, log: File::NULL)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
         @data = data
         @share = share
+        @net = net
         @console = console
         @commands = commands
         @timeout = timeout
@@ -101,6 +102,15 @@ module Wardite
         @in, send_io = IO.pipe
         recv_io, @out = IO.pipe
         features = []
+        if @net
+          require_relative "helper"
+          require_relative "kwnet"
+          features << "net"
+          args = @net == :loopback ? ["--loopback"] : []
+          @network = Helper.new("kwnet", "slirp >= 4.9", *args) do |frame|
+            deliver("N", frame) if @replies && @replies.size < 256
+          end
+        end
         features << "disk" if @data
         features << "vsock" if @commands
         env = { "WARDITE_UNKERNEL_DEVICES" => features.join(","),
@@ -131,6 +141,7 @@ module Wardite
         status.exitstatus || 128 + status.termsig
       ensure
         @ready.close
+        @network&.close
         @vsock&.close
         @replies&.close
         if pid
@@ -156,6 +167,8 @@ module Wardite
         when "I"
           @disk = Disk.new(@data, body) if @data
           @out.write([@disk ? @disk.size : 0].pack("Q<"))
+        when "N"
+          Kwnet.transmit(body) { |frame| @network.write(frame) }
         when "S"
           @vsock = Vsock.new(*body.unpack("V2")) { |packet| deliver("V", packet) }
           @vsock.listen(NineP::PORT) { NineP.new(@root) } if @root

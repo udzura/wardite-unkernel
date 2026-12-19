@@ -122,6 +122,28 @@ the visibility of host edits.
 This option uses CRuby's Fiddle and `Dir.for_fd`. Run `./script/test-share`
 to check a multi-packet read, live host additions and denied writes.
 
+## Enable IPv4 networking
+
+```sh
+# Install the optional build dependencies on macOS with brew install libslirp pkgconf
+./run alpine --net --exec ip -4 addr show dev eth0
+./run alpine --net --console
+```
+
+The guest Linux TCP/IP stack sends Ethernet frames through kwnet. The
+controller completes TCP/UDP checksums and splits large TCP segments.
+A small helper uses libslirp 4.9 or newer to provide user-mode networking
+and DHCP. Responses wake Linux through IRQ 2. The first run compiles the
+helper with a C compiler and pkg-config. No TAP interface is required.
+
+Networking defaults to off. Only enable it for a trusted guest. It can
+reach networks available to the host. The default `--net` (`net: true`)
+disables libslirp's host loopback alias. The Ruby option `net: :loopback`
+also exposes host loopback services through 10.0.2.2. The integration
+test `./script/test-net` uses this option with a temporary HTTP server
+on 127.0.0.1 and checks DHCP, the DNS configuration and HTTP over TCP.
+It does not need a public endpoint. IPv6 and inbound forwarding are out of scope.
+
 ## Alpine boot times
 
 On this machine, Alpine Linux 3.24.4 took **25.0× as long** to reach the shell on CRuby as on Spinel. Enabling YJIT cut the CRuby time by **35%**. Each row is [one successful run](docs/results/alpine-timings.jsonl) in a fresh process. All times are in seconds.
@@ -164,7 +186,7 @@ The standard Wardite CLI does not provide the kernel-specific imports. [The host
 
 The [reference host](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) switches tasks with JavaScript Promise Integration. Here, each task runs in a Ruby `Fiber` on the same Wardite instance. `wasm_switch_to` parks the current fiber. The host resumes an existing task or starts one at `ret_from_fork`.
 
-This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Guest changes are temporary unless you attach a data disk. Networking, SMP, snapshots, graphics, audio, physical devices and the kwemu and Wardite JITs are disabled or unsupported. The host implements only the interfaces exercised by these guests.
+This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Guest changes are temporary unless you attach a data disk. SMP, snapshots, graphics, audio, physical devices and the kwemu and Wardite JITs are disabled or unsupported. The host implements only the interfaces exercised by these guests.
 
 ## Pinned inputs and license
 
