@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "io/nonblock"
 require_relative "disk"
 
 module Wardite
@@ -18,6 +19,10 @@ module Wardite
       def run
         @in, send_io = IO.pipe
         recv_io, @out = IO.pipe
+        # Spinel uses stdio on inherited descriptors. A large request can
+        # otherwise stop at the pipe capacity and leave a partial frame.
+        send_io.nonblock = false
+        recv_io.nonblock = false
         env = { "WARDITE_UNKERNEL_DEVICES" => "disk" }
         pid = Process.spawn(env, *@command, 3 => recv_io, 4 => send_io)
         recv_io.close
