@@ -35,7 +35,7 @@ module Wardite
         unless @ready.pop(timeout: @timeout)
           stop
           @thread.value
-          raise IOError, "guest failed to start kwvsock"
+          raise IOError, "guest failed to reach the shell with kwvsock"
         end
         if @root
           result = exec("/usr/bin/kwbox", "9p", "host", "/mnt/host", "ro", user: "0")
@@ -164,6 +164,8 @@ module Wardite
         when "S"
           @vsock = Vsock.new(*body.unpack("V2")) { |packet| deliver("V", packet) }
           @vsock.listen(NineP::PORT) { NineP.new(@root) } if @root
+        when "R"
+          raise IOError, "kwvsock unavailable" unless @vsock
           @ready << true
         when "V"
           @vsock.receive(body)

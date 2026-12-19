@@ -28,6 +28,20 @@ class VsockTest < Minitest::Test
     assert_equal @tty.open, @sent.map { |p| p.byteslice(44..) }.join
   end
 
+  def test_stdin_waits_for_opened_and_uses_4k_frames
+    tty = Tty.new(["cat"], "x" * 8193, "")
+    assert_equal tty.open.bytesize, tty.open.unpack1("@2v") + 4
+    opened = [1, 1, 14, 1, 5, 100, -1].pack("CCvvV3")
+    assert_empty tty.feed(opened.byteslice(0, 7))
+    data = tty.feed(opened.byteslice(7..))
+    [4096, 4096, 1].each do |n|
+      assert_equal [2, 1, n], data.slice!(0, 4).unpack("CCv")
+      assert_equal "x" * n, data.slice!(0, n)
+    end
+    assert_equal [7, 1, 0], data.unpack("CCv")
+    assert_raises(IOError) { tty.feed(opened) }
+  end
+
   def test_segmented_frames_channels_and_signal
     deliver(Vsock::RESPONSE)
     frames = [[2, "out"], [8, "err"], [4, [1, 15, 0].pack("C3")]]
@@ -36,6 +50,8 @@ class VsockTest < Minitest::Test
     r = @tty.events.pop(true)
     assert_equal ["out", "err", nil, 15], r.to_a
     refute r.success?
+    refute_equal Vsock::CREDIT, @sent.last.unpack(Vsock::HEADER)[6]
+    deliver(Vsock::QUERY)
     assert_equal bytes.bytesize, @sent.last.unpack(Vsock::HEADER).last
   end
 
