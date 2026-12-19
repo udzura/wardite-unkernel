@@ -11,12 +11,16 @@ module Wardite
     class Session
       ROOT = File.expand_path("../../..", __dir__)
 
-      def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false, commands: false, timeout: 600, log: File::NULL)
+      attr_reader :display
+
+      def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false,
+                     display: false, commands: false, timeout: 600, log: File::NULL)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
         @data = data
         @share = share
         @net = net
+        @show_display = display
         @console = console
         @commands = commands
         @timeout = timeout
@@ -116,6 +120,7 @@ module Wardite
             deliver("N", frame) if @replies && @replies.size < 256
           end
         end
+        features << "display" if @show_display
         features << "disk" if @data
         features << "vsock" if @commands
         env = { "WARDITE_UNKERNEL_DEVICES" => features.join(","),
@@ -136,7 +141,7 @@ module Wardite
         end
         while (head = @in.read(5))
           tag, length = head.unpack("aV")
-          raise "bad device header" unless length && length <= 1 << 20
+          raise "bad device header" unless length && length <= 4 << 20
           body = @in.read(length)
           raise "short device packet" unless body&.bytesize == length
           handle(tag, body)
@@ -147,6 +152,7 @@ module Wardite
       ensure
         @ready.close
         @network&.close
+        @display&.close
         @vsock&.close
         @replies&.close
         if pid
@@ -171,7 +177,14 @@ module Wardite
         case tag
         when "I"
           @disk = Disk.new(@data, body) if @data
+          if @show_display
+            require_relative "display"
+            @display = Display.new { |type, bytes| deliver(type, bytes) }
+          end
           @out.write([@disk ? @disk.size : 0].pack("Q<"))
+        when "A" then @display.attach(body)
+        when "M" then @display.mask = body.unpack1("V")
+        when "F" then @display.show(body)
         when "N"
           Kwnet.transmit(body) { |frame| @network.write(frame) }
         when "S"

@@ -144,6 +144,28 @@ test `./script/test-net` uses this option with a temporary HTTP server
 on 127.0.0.1 and checks DHCP, the DNS configuration and HTTP over TCP.
 It does not need a public endpoint. IPv6 and inbound forwarding are out of scope.
 
+## Display and input
+
+```sh
+# On macOS, install the optional viewer dependencies with brew install sdl2 pkgconf
+./run alpine --display --exec glimmer --test 10 --no-sound
+./run alpine --display --console
+```
+
+The SDL2 window displays kwfb at 640×480 by default. Linux attaches its
+framebuffer when a program opens /dev/fb0. The console shell still uses
+the terminal. During the test, focus the window and press keys or move
+the mouse. The command prints the events on exit. Close the guest with
+poweroff in console mode. Closing the viewer alone leaves the guest running.
+
+The controller requests at most one frame at a time. The VM reads the
+current XRGB8888 or ARGB8888 buffer, including its row stride, and queues
+kwinput keyboard, relative mouse and absolute pointer events on IRQ 5.
+With `display: true` the Ruby API exposes `linux.display.mode` (width,
+height, stride, fourcc), `pixels` and `key(code, down)` using Linux evdev
+key codes. Run `./script/test-display` for an SDL dummy-driver test of
+the guest's color pattern and keyboard input without opening a window.
+
 ## Alpine boot times
 
 On this machine, Alpine Linux 3.24.4 took **25.0× as long** to reach the shell on CRuby as on Spinel. Enabling YJIT cut the CRuby time by **35%**. Each row is [one successful run](docs/results/alpine-timings.jsonl) in a fresh process. All times are in seconds.
@@ -186,7 +208,7 @@ The standard Wardite CLI does not provide the kernel-specific imports. [The host
 
 The [reference host](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) switches tasks with JavaScript Promise Integration. Here, each task runs in a Ruby `Fiber` on the same Wardite instance. `wasm_switch_to` parks the current fiber. The host resumes an existing task or starts one at `ret_from_fork`.
 
-This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Guest changes are temporary unless you attach a data disk. SMP, snapshots, graphics, audio, physical devices and the kwemu and Wardite JITs are disabled or unsupported. The host implements only the interfaces exercised by these guests.
+This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Guest changes are temporary unless you attach a data disk. SMP, snapshots, audio, physical devices and the kwemu and Wardite JITs are disabled or unsupported. The host implements only the interfaces exercised by these guests.
 
 ## Pinned inputs and license
 

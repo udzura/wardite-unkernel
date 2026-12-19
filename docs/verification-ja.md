@@ -1,6 +1,22 @@
 # unkernel を Wardite で起動する
 
-> 以下は Wardite 1.4.1 での初回の検証記録です。現在のホストは [Wardite 94e7f2d](https://github.com/udzura/wardite/tree/94e7f2dde0c4b030ab48be213e24b4dbdce54f52) を使い、import 一覧を動的に取得します。追加機能と現行の起動手順は [README](../README.md#keep-guest-files) を参照してください。
+## 拡張ホストでの検証
+
+[Wardite 94e7f2d](https://github.com/udzura/wardite/tree/94e7f2dde0c4b030ab48be213e24b4dbdce54f52) に固定し、カーネルの import と起動用セクションをロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
+
+| 再現コマンド | Spinel 版で確認した内容 |
+|---|---|
+| `./script/test-data` | 2 MiB と末尾の目印を kwdata に書き、電源断と再起動を挟んで長さと末尾を確認 |
+| `./script/test-exec` | Alpine でユーザー権限のコマンド実行、307,200 バイトの往復、標準エラー、終了コード 7 |
+| `./script/test-share` | 9P2000.L の読み取り専用マウント、新規ファイルの参照、書き込みとシンボリックリンクの拒否 |
+| `./script/test-net` | DHCP、DNS 設定、テスト用にホストのループバックを許可した HTTP の往復 |
+| `./script/test-display` | SDL のダミードライバーで 640×480 の表示パターン、mmap、キーの押下と解放 |
+
+ディスクの完了、受信フレーム、入力イベントは VM 側でキューに入れ、`wasm_host_irqs` の該当ビットを立てる。単一 CPU での確認で、物理ディスプレイや実キーボードを使った操作は未確認。
+
+## 初回の検証記録（Wardite 1.4.1）
+
+以下の手順と数値は拡張前の記録。
 
 macOS arm64 で、配布版の `unkernel.wasm` から **BusyBox と Alpine Linux 3.24.4 のシェルが起動した**。どちらもゲストで `uname -srm` が `Linux 7.3.8+ aarch64` を返し、電源断後に終了コード 0 を確認した。Alpine では `id` が `uid=1000(user)` を返した。自動試験に加え、Alpine では端末からの手入力も確認した。
 

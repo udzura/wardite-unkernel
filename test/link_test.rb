@@ -63,6 +63,35 @@ class LinkTest < Minitest::Test
     assert_equal 12, @mem.read_u32(256)
   end
 
+  def test_input_irq_and_split_read
+    key = [0, 1, 30, 0, 1].pack("v4l<")
+    sync = "\0" * 12
+    @responses.write(["K", 24].pack("aV") + key + sync)
+    assert @link.pump(@mem)
+    assert_equal 32, @mem.read_u32(256)
+    assert_equal 1, @link.input_read(@mem, 512, 1)
+    assert_equal key, @mem.read_bytes(512, 12)
+    assert_equal 1, @link.input_read(@mem, 512, 2)
+    assert_equal sync, @mem.read_bytes(512, 12)
+    assert_equal 0, @link.input_read(@mem, 512, 2)
+  end
+
+  def test_framebuffer_rejects_bad_ranges_and_clears_on_detach
+    @link.framebuffer(@mem, 4092, 2, 1, 8, 0x34325258)
+    assert_equal ["A", 0], @requests.read(5).unpack("aV")
+    @mem.write_bytes(1024, "12345678")
+    @link.framebuffer(@mem, 1024, 2, 1, 8, 0x34325258)
+    assert_equal ["A", 16, 2, 1, 8, 0x34325258], @requests.read(21).unpack("aV5")
+    @responses.write(["P", 0].pack("aV"))
+    assert @link.pump(@mem)
+    assert_equal ["F", 8, "12345678"], @requests.read(13).unpack("aVa8")
+    @link.framebuffer(@mem, 0, 0, 0, 0, 0)
+    assert_equal ["A", 0], @requests.read(5).unpack("aV")
+    @responses.write(["P", 0].pack("aV"))
+    assert @link.pump(@mem)
+    assert_equal ["F", 0], @requests.read(5).unpack("aV")
+  end
+
   def test_reject_bad_segment_before_writing
     @mem.write_bytes(16, [1, 1, 0, 512, 1, 0, 4000, 512].pack("VVQ<Q<VVQ<Q<"))
     assert_equal(-5, @link.submit(@mem, 16))

@@ -247,6 +247,23 @@ class KernelHost
     link = @devices
     uk.register_function(:wasm_driver_block_reap, -> (_s, _a) { link ? link.reap : 0 })
 
+    if link && features.include?("display")
+      uk.register_function(:wasm_driver_fb_init, -> (_s, _a) { 0 })
+      uk.register_function(:wasm_driver_fb_mode, -> (_s, _a) { (640 << 16) | 480 })
+      uk.register_function(:wasm_driver_fb_attach, -> (s, a) {
+        link.framebuffer(s.memories.fetch(0), a[0].value.to_i, a[1].value.to_i,
+          a[2].value.to_i, a[3].value.to_i, a[4].value.to_i)
+      })
+      uk.register_function(:wasm_driver_input_init, -> (_s, _a) { 0 })
+      uk.register_function(:wasm_driver_input_state, -> (_s, a) {
+        link.send_frame("M", [a[0].value.to_i].pack("V"))
+        nil
+      })
+      uk.register_function(:wasm_driver_input_read, -> (s, a) {
+        link.input_read(s.memories.fetch(0), a[0].value.to_i, a[1].value.to_i)
+      })
+    end
+
     if link && features.include?("net")
       uk.register_function(:wasm_driver_net_init, -> (s, a) {
         s.memories.fetch(0).write_bytes(a[0].value.to_i, [2, 0, 0, 0, 0, 15].pack("C6"))
