@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "timeout"
+require "io/nonblock"
 require_relative "disk"
 require_relative "tty"
 require_relative "vsock"
@@ -80,6 +81,10 @@ module Wardite
       def run
         @in, send_io = IO.pipe
         recv_io, @out = IO.pipe
+        # Spinel uses stdio on inherited descriptors. A large request can
+        # otherwise stop at the pipe capacity and leave a partial frame.
+        send_io.nonblock = false
+        recv_io.nonblock = false
         features = []
         features << "disk" if @data
         features << "vsock" if @commands
