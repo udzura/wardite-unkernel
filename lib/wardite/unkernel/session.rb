@@ -10,10 +10,12 @@ module Wardite
     class Session
       ROOT = File.expand_path("../../..", __dir__)
 
-      def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, commands: false, timeout: 600, log: File::NULL)
+      def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, commands: false, timeout: 600, log: File::NULL)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
         @data = data
+        @share = share
+        @console = console
         @commands = commands
         @timeout = timeout
         @log = log
@@ -23,13 +25,31 @@ module Wardite
       end
 
       def start
+        if @share
+          require_relative "nine_p"
+          @root = File.open(@share, File::RDONLY | File::NONBLOCK | File::NOFOLLOW)
+          raise ArgumentError, "expected a share directory" unless @root.stat.directory?
+        end
         @thread = Thread.new { run }
         unless @ready.pop(timeout: @timeout)
           stop
           @thread.value
           raise IOError, "guest failed to start kwvsock"
         end
+        if @root
+          result = exec("/usr/bin/kwbox", "9p", "host", "/mnt/host", "ro", user: "0")
+          raise IOError, "9p mount failed: #{result.stderr}" unless result.success?
+          warn "[host] mounted /mnt/host read-only" if @console
+        end
         self
+      rescue StandardError
+        stop
+        @root&.close
+        raise
+      end
+
+      def wait
+        @thread.value
       end
 
       def exec(*argv, stdin: "", user: "", timeout: @timeout)
@@ -85,7 +105,7 @@ module Wardite
         features << "vsock" if @commands
         env = { "WARDITE_UNKERNEL_DEVICES" => features.join(","),
                 "WARDITE_UNKERNEL_EXEC" => @commands ? "1" : nil }
-        io = @commands ? { in: File::NULL, out: @log, err: [:child, :out] } : {}
+        io = @commands && !@console ? { in: File::NULL, out: @log, err: [:child, :out] } : {}
         pid = Process.spawn(env, *@command, 3 => recv_io, 4 => send_io, **io)
         recv_io.close
         send_io.close
@@ -124,6 +144,7 @@ module Wardite
         [@in, @out, recv_io, send_io].each { |io| io&.close }
         writer&.join
         @disk&.close
+        @root&.close
       end
 
       def deliver(tag, bytes)
@@ -137,6 +158,7 @@ module Wardite
           @out.write([@disk ? @disk.size : 0].pack("Q<"))
         when "S"
           @vsock = Vsock.new(*body.unpack("V2")) { |packet| deliver("V", packet) }
+          @vsock.listen(NineP::PORT) { NineP.new(@root) } if @root
           @ready << true
         when "V"
           @vsock.receive(body)

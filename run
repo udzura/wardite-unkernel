@@ -2,7 +2,7 @@
 set -eu
 for arg in "$@"; do
   case "$arg" in
-    --exec|--data|--data=*) exec ruby "$(dirname "$0")/script/devices.rb" "$@" ;;
+    --share|--share=*|--exec|--data|--data=*) exec ruby "$(dirname "$0")/script/devices.rb" "$@" ;;
   esac
 done
 
@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 . ./script/fetch.sh
 
 usage() {
-  echo "usage: ./run [--runtime spinel|cruby|yjit] [base|alpine] [--console|--measure] [--data FILE] [--exec COMMAND ARG...]"
+  echo "usage: ./run [--runtime spinel|cruby|yjit] [base|alpine] [--console|--measure] [--data FILE] [--share DIR] [--exec COMMAND ARG...]"
 }
 
 invalid() {
