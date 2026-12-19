@@ -1,0 +1,21 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "tmpdir"
+require_relative "../lib/wardite/unkernel"
+
+Dir.mktmpdir do |dir|
+  log = File.join(dir, "console")
+  disk = File.join(dir, "disk")
+  Wardite::Unkernel.boot(guest: "alpine", data: disk, log: log) do |guest|
+    raise "wrong kernel" unless guest.exec("uname", "-srm").stdout == "Linux 7.3.8+ aarch64\n"
+    raise "unexpected user" unless guest.exec("id", "-u").stdout == "1000\n"
+    bytes = (0..255).to_a.pack("C*") * 1200
+    r = guest.exec("sh", "-c", 'cat; echo diagnostic >&2; exit 7', stdin: bytes)
+    raise "lost bytes" unless r.stdout == bytes
+    raise "bad status" unless r.exitstatus == 7 && r.stderr == "diagnostic\n"
+    raise "argv quoting" unless guest.exec("printf", "%s", "$HOME *").stdout == "$HOME *"
+    puts "Alpine kwtty OK (#{bytes.bytesize} bytes)"
+  end
+  raise "missing shutdown" unless File.binread(log).include?("reboot: Power down")
+end
