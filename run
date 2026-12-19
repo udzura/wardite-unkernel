@@ -4,40 +4,74 @@ cd "$(dirname "$0")"
 . ./script/fetch.sh
 
 usage() {
-  echo "usage: ./run [base|alpine] [--console]"
+  echo "usage: ./run [--runtime spinel|cruby|yjit] [base|alpine] [--console|--measure]"
 }
 
-case "$#" in
-  0) set -- alpine ;;
-  1) case "$1" in -h|--help) usage; exit 0 ;; esac ;;
-  2) [ "$2" = "--console" ] || { usage >&2; exit 2; } ;;
-  *) usage >&2; exit 2 ;;
-esac
-case "$1" in
-  base|alpine) ;;
-  *) usage >&2; exit 2 ;;
-esac
+invalid() {
+  usage >&2
+  exit 2
+}
+
+runtime=
+guest=
+mode=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --runtime)
+      [ -z "$runtime" ] || invalid
+      shift
+      case "${1:-}" in
+        spinel|cruby|yjit) runtime=$1 ;;
+        *) invalid ;;
+      esac ;;
+    base|alpine) [ -z "$guest" ] || invalid; guest=$1 ;;
+    --console|--measure) [ -z "$mode" ] || invalid; mode=$1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) invalid ;;
+  esac
+  shift
+done
+runtime=${runtime:-spinel}
+guest=${guest:-alpine}
 
 mkdir -p build
 release=https://github.com/pithings/unkernel/releases/download/v0.3.0-261211-8c60aa6
 verify_sha256 ef3fa3e9fe5eddbbd6f7ba0a1b53366041b8ddd2fb49d0fcb501f2e958ad315d unkernel.names
 fetch_file build/unkernel.wasm 462be42ae29e3b0797dbb49fd55bf1a092d8b7f31c4dcd781c42038edd52d61b "$release/unkernel.wasm"
-if [ "$1" = alpine ]; then
+if [ "$guest" = alpine ]; then
   fetch_file build/alpine.erofs 562fe5903b78ff621cb06ba89c16a07a62eb951fbbad3a2873975a09541c28bc "$release/alpine.erofs"
 fi
 
-boot=./build/wardite-unkernel
-if [ ! -x "$boot" ] || [ host.rb -nt "$boot" ] || [ build.sh -nt "$boot" ]; then
-  ./build.sh
-fi
-unset WARDITE_MIR_JIT
+unset WARDITE_MIR_JIT RUBY_YJIT_ENABLE RUBY_ZJIT_ENABLE RUBYOPT RUBYLIB
 export SPINEL_WORKERS=2 WARDITE_MIR_WORKERS=1
-if [ "${2:-}" = "--console" ] && [ -t 0 ] && [ -t 1 ]; then
-  previous=$(stty -g)
-  trap 'stty "$previous"' EXIT
-  trap 'exit 130' INT HUP TERM
-  stty -echo -icanon -onlcr min 1 time 0
-  "$boot" "$@"
-  exit $?
+case "$runtime" in
+  spinel)
+    boot=./build/wardite-unkernel
+    if [ ! -x "$boot" ] || [ host.rb -nt "$boot" ] || [ build.sh -nt "$boot" ] || [ script/fetch.sh -nt "$boot" ]; then
+      ./build.sh
+    fi
+    set -- "$boot" "$guest" ;;
+  cruby|yjit)
+    fetch_wardite
+    export WARDITE_UNKERNEL_RUNTIME="$runtime"
+    set -- "-I$wardite/lib" host.rb "$guest"
+    if [ "$runtime" = yjit ]; then set -- --yjit "$@"; fi
+    set -- ruby "$@" ;;
+esac
+
+if [ "$mode" = --measure ]; then
+  unset WARDITE_TRACE
+  exec ruby script/measure.rb "$runtime" "$guest" "$@"
 fi
-exec "$boot" "$@"
+if [ "$mode" = --console ]; then
+  set -- "$@" --console
+  if [ -t 0 ] && [ -t 1 ]; then
+    previous=$(stty -g)
+    trap 'stty "$previous"' EXIT
+    trap 'exit 130' INT HUP TERM
+    stty -echo -icanon -onlcr min 1 time 0
+    "$@"
+    exit $?
+  fi
+fi
+exec "$@"

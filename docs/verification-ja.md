@@ -1,12 +1,12 @@
-# unkernel を Wardite / Spinel で起動する
+# unkernel を Wardite で起動する
 
 macOS arm64 で、配布版の `unkernel.wasm` から **BusyBox と Alpine Linux 3.24.4 のシェルが起動した**。どちらもゲストで `uname -srm` が `Linux 7.3.8+ aarch64` を返し、電源断後に終了コード 0 を確認した。Alpine では `id` が `uid=1000(user)` を返した。自動試験に加え、Alpine では端末からの手入力も確認した。
 
-[Wardite v1.4.1](https://github.com/udzura/wardite/releases/tag/v1.4.1)（`00e126f`）のライブラリを [host.rb](../host.rb) と共に、リポジトリ指定の [Spinel a6454297](https://github.com/matz/spinel/commit/a6454297079f25e7d1d4d0d094ffdd45b3d9ac0b) でネイティブ実行ファイル `build/wardite-unkernel` にコンパイルした。Wardite 本体とゲストのバイナリは無変更。起動時には Node.js も CRuby も使わない。配布版の `wardite` コマンド単体ではホストが不足してリンクに失敗する。
+[Wardite v1.4.1](https://github.com/udzura/wardite/releases/tag/v1.4.1)（`00e126f`）のライブラリを [host.rb](../host.rb) と共に、リポジトリ指定の [Spinel a6454297](https://github.com/matz/spinel/commit/a6454297079f25e7d1d4d0d094ffdd45b3d9ac0b) でネイティブ実行ファイル `build/wardite-unkernel` にコンパイルした。Wardite 本体とゲストのバイナリは無変更。既定の Spinel 版は起動時に Node.js も CRuby も使わない。配布版の `wardite` コマンド単体ではホストが不足してリンクに失敗する。
 
 ## 再現手順
 
-Apple Silicon の macOS で Xcode Command Line Tools を用意し、このリポジトリのルートから実行する。Wardite 本体のチェックアウトやグローバルな gem のインストールは不要。
+Apple Silicon の macOS で、このリポジトリのルートから実行する。既定の Spinel 版には Xcode Command Line Tools を使う。Wardite 本体のチェックアウトやグローバルな gem のインストールは不要。
 
 ```sh
 ./run base
@@ -16,6 +16,25 @@ Apple Silicon の macOS で Xcode Command Line Tools を用意し、このリポ
 `run` は [unkernel v0.3.0-261211-8c60aa6](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6) のカーネルと、Alpine の場合は `alpine.erofs` を使用する。不足しているファイルは公式リリースから取得し、毎回 SHA-256 を検証する。npm の同バージョンに入っている `dist/unkernel.wasm` と公式リリース版はバイト単位で同一。`unkernel.names` はこのバージョンが要求する `unkernel` モジュールの関数名一覧。
 
 ゲストのプロンプトを検知すると自動入力が始まる。`uname` の結果、Alpine なら `3.24.4` と `uid=1000(user)`、独立した行の `SPINEL-PROBE-OK`、`reboot: Power down` と最後の `[host] exit=0` を確認する。[BusyBox のログ](results/base.log) と [Alpine のログ](results/alpine.log) に実行例がある。切り替え回数などは試行ごとに変わる。
+
+### CRuby と YJIT
+
+`--runtime cruby` は通常の CRuby、`--runtime yjit` は同じ CRuby に `--yjit` を付けて起動する。どちらも PATH 上の `ruby` とローカルに展開した Wardite 1.4.1 を使い、Spinel は取得しない。検証には CRuby 4.0.9 を使った。YJIT を指定しても実際に有効にならない場合はエラーで終了する。
+
+```sh
+./run --runtime cruby alpine --console
+./run --runtime yjit base --console
+```
+
+`--console` を外すと自動入力で試せる。`--measure` を指定すると、準備完了後に新しいプロセスを起動し、各段階の経過秒を記録する。ゲストの終了後、検査に合格した試行を `build/timings.jsonl` に追記する。
+
+```sh
+./run --runtime cruby alpine --measure
+./run --runtime spinel alpine --measure
+./run --runtime yjit alpine --measure
+```
+
+Apple M3 Pro での初回の実測では、プロンプトまで CRuby で 240.55 秒、YJIT 有効時は 155.75 秒、Spinel で 9.61 秒だった。各条件 1 回の[生データ](results/alpine-timings.jsonl)と[測定条件・再現手順](../README.md#alpine-boot-times)を参照。
 
 ### 対話確認
 
@@ -36,9 +55,9 @@ sudo poweroff -f
 
 ### ビルドと自動判定
 
-初回は `./run` が [build.sh](../build.sh) を呼ぶ。Wardite 1.4.1、Spinel とパーサーのソースを `build/` に取得し、コンパイラとホストを並列数 2 でビルドする。コンパイル時の一部のインライン RBS に関する警告は `build/compile.log` に残る。ホストを再ビルドするには `./build.sh` を使う。
+Spinel 版の初回は `./run` が [build.sh](../build.sh) を呼ぶ。Wardite 1.4.1、Spinel とパーサーのソースを `build/` に取得し、コンパイラとホストを並列数 2 でビルドする。コンパイル時の一部のインライン RBS に関する警告は `build/compile.log` に残る。ホストを再ビルドするには `./build.sh` を使う。
 
-`./script/test` は Ruby から両方のゲストを起動する。各 600 秒のタイムアウトを設け、カーネル情報、シェルでのコマンド実行結果、電源断、終了コード、ブロック読み取りの有無を検査する。結果は `build/base.log`、`build/alpine.log` に書き出す。ここでの Ruby はテストの実行と判定を担当する。ゲストの実行は Spinel バイナリが担当する。
+`./script/test` は Ruby から両方のゲストを起動する。各 600 秒のタイムアウトを設け、カーネル情報、シェルでのコマンド実行結果、電源断、終了コード、ブロック読み取りの有無を検査する。既定の Spinel 版は `build/base.log`、`build/alpine.log` に出力する。`./script/test cruby` と `./script/test yjit` はそれぞれの実行方式で両ゲストを検査し、ログ名の先頭に `cruby-` または `yjit-` を付ける。
 
 ## 標準 CLI で何が足りないか
 
@@ -55,7 +74,7 @@ sudo poweroff -f
 |---|---|
 | インスタンス化 | [CLI](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/cli/cli.rb#L130) は任意の `import_object` を渡さない。ライブラリの [HashModule とメモリのリンク](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite.rb#L461) を使って `env.memory`、`unkernel`、`wasi_snapshot_preview1` を渡す。専用の WASI が[既定の実装](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/load.rb#L645)で上書きされないよう `enable_wasi: false` を指定する。 |
 | メモリと起動データ | UP は Wasm32 の非共有メモリを要求する。宣言は最小 175、最大 65,536 ページ。ゲスト用に 2,048 ページ（128 MiB）を固定で提供。`--memsize` はリンク後に grow するので import を満たせない。[標準ローダー](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/load.rb#L1444) はカスタムセクションを読み飛ばすため、ホスト側で `unkernel.cmdline` を argv に、`unkernel.initrd` を仮想のプリオープンディレクトリ内の `initrd` として渡す。 |
-| タスク切り替え | [公式ホスト](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) は JSPI を使う。検証用ホストは [Spinel の Fiber](../host.rb#L41) で同一インスタンスの `_start` と `ret_from_fork(prev, next)` を実行する。`wasm_switch_to` で中断し、既存タスクなら保存した Fiber を再開、新規なら Fiber を作成する。終了したタスクは再開しない。復帰値は自分に切り替えたタスクのポインタ。 |
+| タスク切り替え | [公式ホスト](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) は JSPI を使う。検証用ホストは [Ruby の Fiber](../host.rb#L41) で同一インスタンスの `_start` と `ret_from_fork(prev, next)` を実行する。`wasm_switch_to` で中断し、既存タスクなら保存した Fiber を再開、新規なら Fiber を作成する。終了したタスクは再開しない。復帰値は自分に切り替えたタスクのポインタ。 |
 | WASI Preview 1 | カーネルは 13 関数を使用。[標準 WASI](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/wasi.rb#L64) には `sched_yield` がなく、`poll_oneoff` は [ENOSYS](https://github.com/udzura/wardite/blob/v1.4.1/lib/wardite/wasi.rb#L255)（52）を返す。前者はこの同期構成で成功を返し、後者は標準入力と相対タイマーを処理する。入力なしの `fd_read` は AGAIN。時刻・乱数・argv・出力に既存の Wardite 実装を利用。終了は `proc_exit` の値を返す。[公式 WASI](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/wasi.ts#L488-L537) と異なり、汎用の非同期イベントループは持たない。 |
 | デバイスと JIT | UP の `unkernel` 関数は 70 個。内訳はドライバ 64 個、タスク切り替え・スナップショット・スタックトレース各 1 個、kwemu JIT 3 個。未接続のデバイスは個別の probe 規約に従って不在とし、使わない関数は呼ばれたらエラーにする。`kw_host_jit_caps` は 0 を返してゲスト CPU の JIT を無効化。Wardite の MIR JIT もオフ。 |
 | Alpine のルート FS | [kwblk](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/block.ts#L291-L372) に従い `block_info`、`block_submit`、`block_reap` を提供し、読み取り専用のイメージを `/dev/wda` として接続する。読み取りはすべて同期完了。BusyBox のみなら不要。ホストディレクトリのマウントや永続化はしない。 |

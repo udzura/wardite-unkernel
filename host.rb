@@ -217,7 +217,16 @@ class KernelHost
   end
 end
 
-raise "compile this host with Spinel" unless RUBY_ENGINE == "spinel"
+runtime = RUBY_ENGINE
+unless RUBY_ENGINE == "spinel"
+  require "wardite/wasi"
+  abort "Use CRuby or Spinel" unless RUBY_ENGINE == "ruby"
+  runtime = defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled? ? "yjit" : "cruby"
+  if ENV["WARDITE_UNKERNEL_RUNTIME"] == "yjit" && runtime != "yjit"
+    abort "YJIT is unavailable. Use a CRuby build with YJIT support."
+  end
+end
+
 path = "build/unkernel.wasm"
 boot = boot_sections(path)
 host = KernelHost.new(boot.fetch("unkernel.initrd"), ARGV[0] == "alpine", ARGV[1] == "--console")
@@ -258,5 +267,5 @@ ins = File.open(path, "rb") do |file|
   Wardite::BinaryLoader.load_from_buffer(file, enable_wasi: false,
     import_object: {env: env, unkernel: uk, wasi_snapshot_preview1: w})
 end
-$stderr.puts "[host] #{RUBY_ENGINE} Wardite #{Wardite::VERSION}, kw_abi_version=#{ins.runtime.call_unboxed("kw_abi_version", [])}"
+$stderr.puts "[host] #{runtime} Wardite #{Wardite::VERSION}, kw_abi_version=#{ins.runtime.call_unboxed("kw_abi_version", [])}"
 host.run(ins.runtime)

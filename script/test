@@ -1,39 +1,11 @@
-#!/usr/bin/env ruby
-# frozen_string_literal: true
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
 
-require "timeout"
-
-Dir.chdir(File.expand_path("..", __dir__))
-Dir.mkdir("build") unless Dir.exist?("build")
-
-%w[base alpine].each do |guest|
-  path = "build/#{guest}.log"
-  pid = Process.spawn("./run", guest, out: path, err: [:child, :out], pgroup: true)
-  begin
-    status = Timeout.timeout(600) { Process.wait2(pid).last }
-  rescue Timeout::Error
-    Process.kill("KILL", -pid)
-    Process.wait(pid)
-    abort "#{guest} timed out. See #{path}"
-  end
-
-  output = File.binread(path).delete("\r")
-  expected = [
-    /^\[host\] spinel Wardite 1\.4\.1, kw_abi_version=7$/,
-    /^Linux 7\.3\.8\+ aarch64$/,
-    /^SPINEL-PROBE-OK$/,
-    /reboot: Power down/,
-    /^\[host\] exit=0 switches=[1-9]\d* /
-  ]
-  expected += if guest == "alpine"
-    [/erofs \(device wda\): mounted/, /^3\.24\.4$/, /^uid=1000\(user\)/, /block_reads=[1-9]\d*$/]
-  else
-    [/unkernel base shell/, /block_reads=0$/]
-  end
-  missing = expected.reject { |pattern| output.match?(pattern) }
-  unless status.success? && missing.empty?
-    warn output.lines.last(15).join
-    abort "#{guest} failed (#{status}). Missing #{missing.inspect}. See #{path}"
-  end
-  puts "#{guest} OK — #{output.lines.last.strip}"
-end
+if [ "$#" -gt 1 ]; then
+  echo "usage: ./script/test [spinel|cruby|yjit]" >&2
+  exit 2
+fi
+for guest in base alpine; do
+  ./run --runtime "${1-spinel}" "$guest" --measure
+done

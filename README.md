@@ -1,14 +1,14 @@
 # wardite-unkernel
 
-Boot Linux from [unkernel](https://github.com/pithings/unkernel) on [Wardite](https://github.com/udzura/wardite), a WebAssembly runtime written in Ruby. [Spinel](https://github.com/matz/spinel) compiles Wardite and the Ruby host into one native executable.
+Boot Linux from [unkernel](https://github.com/pithings/unkernel) on [Wardite](https://github.com/udzura/wardite), a WebAssembly runtime written in Ruby. By default, [Spinel](https://github.com/matz/spinel) compiles Wardite and the Ruby host into one native executable. The same host also runs on CRuby with or without YJIT.
 
 The host runs the official `unkernel.wasm` unchanged. It uses Ruby fibers for Linux task switches and can boot either the bundled BusyBox shell or a read-only Alpine Linux image.
 
-[日本語の手順と検証記録](docs/verification-ja.md) · [Host source](host.rb) · [Alpine boot log](docs/results/alpine.log)
+[日本語の手順と検証記録](docs/verification-ja.md) · [Alpine boot times](#alpine-boot-times) · [Host source](host.rb) · [Alpine boot log](docs/results/alpine.log)
 
 ## Start a shell
 
-Tested on Apple Silicon macOS with Xcode Command Line Tools. Building uses `make`, Clang, `curl`, `tar` and `shasum`. The first run needs an internet connection and can take a few minutes.
+Tested on Apple Silicon macOS. All modes use `curl`, `tar` and `shasum`. The first run needs an internet connection. Spinel also needs `make` and Clang from Xcode Command Line Tools. The initial build can take a few minutes.
 
 ```sh
 git clone https://github.com/udzura/wardite-unkernel.git
@@ -16,7 +16,17 @@ cd wardite-unkernel
 ./run alpine --console
 ```
 
-At the **guest prompt**, try these commands. The last one powers off the guest.
+Choose a runtime with `--runtime`. Both CRuby modes use `ruby` on your PATH and unpack Wardite 1.4.1 locally. They skip the Spinel download and build.
+
+| Runtime | Alpine shell | BusyBox shell |
+| --- | --- | --- |
+| Spinel (default) | `./run alpine --console` | `./run base --console` |
+| CRuby | `./run --runtime cruby alpine --console` | `./run --runtime cruby base --console` |
+| CRuby with YJIT | `./run --runtime yjit alpine --console` | `./run --runtime yjit base --console` |
+
+We tested CRuby 4.0.9. The launcher clears `RUBYOPT`, `RUBYLIB` and the Ruby JIT enable flags for the child process. The `yjit` mode passes `--yjit` and checks that YJIT is running. If your Ruby build lacks YJIT, choose `cruby`.
+
+At the **Alpine guest prompt**, try these commands. The last one powers off the guest.
 
 ```console
 ~ ⇒ uname -srm
@@ -26,24 +36,63 @@ Linux 7.3.8+ aarch64
 ~ ⇒ sudo poweroff -f
 ```
 
-Use `./run base --console` for BusyBox. Its shell runs as root, so enter `poweroff -f` in the guest to quit. Closing stdin alone leaves the guest running.
+BusyBox runs as root. Enter `poweroff -f` in that guest to quit. Closing stdin alone leaves the guest running.
 
 ## Repeat the boot checks
+
+Omit `--console` to send the test commands automatically and shut down the guest. The default guest is Alpine.
 
 | Command | What it does |
 | --- | --- |
 | `./run base` | Boot the bundled initramfs, run `uname` and an echo check, then power off. |
 | `./run alpine` or `./run` | Also mount Alpine and check the release and user identity. |
-| `./script/test` | Check both transcripts and exit codes, with a timeout for each guest. The test driver uses Ruby. |
+| `./script/test` | Verify both guests on Spinel, including their output and exit status. |
+| `./script/test cruby` or `./script/test yjit` | Run both checks on the selected Ruby runtime. |
 | `./build.sh` | Rebuild the native host with two compiler jobs. See `build/compile.log` for diagnostics. |
 
-`./run` downloads missing inputs, verifies SHA-256 and builds the host on demand. Dependencies, images, test logs and the executable stay in `build/`. No sibling checkout, system-wide gem installation or Node.js runtime is needed to boot.
+`./run` downloads missing inputs and verifies their SHA-256 hashes. Dependencies, images, logs and the native executable stay in `build/`. No sibling checkout, system-wide gem installation or Node.js runtime is needed to boot.
+
+## Alpine boot times
+
+On this machine, Alpine Linux 3.24.4 took **25.0× as long** to reach the shell on CRuby as on Spinel. Enabling YJIT cut the CRuby time by **35%**. Each row is [one successful run](docs/results/alpine-timings.jsonl) in a fresh process. All times are in seconds.
+
+| Runtime | Launch to prompt | Prompt to `uname` output | Launch to exit |
+| --- | ---: | ---: | ---: |
+| CRuby 4.0.9 | 240.553 | 3.931 | 319.941 |
+| CRuby 4.0.9 + YJIT | 155.751 | 2.595 | 208.021 |
+| Spinel a64542970 | 9.612 | 0.133 | 11.633 |
+
+The largest gap was between Linux starting `/init` and the first shell prompt. That interval took 224.86 s on CRuby, 146.38 s with YJIT and 5.90 s on Spinel.
+
+- **Host** — Apple M3 Pro, 36 GB RAM, macOS 27.2.1 on AC power with Low Power Mode off.
+- **Guest** — Linux 7.3.8+ aarch64, one CPU, 128 MiB RAM, read-only Alpine image, networking off.
+- **Wardite 1.4.1** — One MIR worker, two Spinel workers, no MIR cache or startup snapshot. The Wardite and kwemu JITs were off in all runs. Only the YJIT row enabled Ruby's JIT. OS file caches were left intact.
+
+### Reproduce the measurements
+
+From the repository root, use CRuby 4.0.9 built with YJIT and the Spinel build tools listed above. Allow about nine minutes on the test machine, plus initial setup. Run the three hosts one at a time in the original order.
+
+```sh
+ruby -v
+ruby --yjit -v
+pmset -g | grep lowpowermode
+./run --runtime cruby alpine --measure
+./run --runtime spinel alpine --measure
+./run --runtime yjit alpine --measure
+pmset -g | grep lowpowermode
+```
+
+The [measurement driver](script/measure.rb) starts a monotonic clock immediately before launching the host. Downloads, checksum verification and compilation finish before timing starts. The first prompt is detected by the same terminal query (`ESC [ 6 n`) that triggers automatic input. The `uname` column measures from that prompt to the output of `uname -srm`. The total includes checking the release, running `id`, echoing a marker, powering off the guest and waiting for the host to exit.
+
+Both `--measure` and `./script/test` use Ruby to check the transcript and exit status with a 600-second timeout per guest. Successful runs append a record to `build/timings.jsonl`. Event times are relative to launch, so subtract `prompt` from `uname` to get the response time. Logs in `build/` are replaced on each run of the same guest and runtime.
+
+The original samples used [commit 496afbc](https://github.com/udzura/wardite-unkernel/commit/496afbceae5f3c9015ef7bed7f3cb6c9b9c363fc) with a local copy of the host for CRuby. That copy replaced the Spinel-only guard with `require "wardite/wasi"`. The original external Python timer used the same event boundaries as the Ruby driver. Its `ruby` label corresponds to `--runtime cruby`.
 
 ## How it works
 
 The standard Wardite CLI does not provide the kernel-specific imports. [The host](host.rb) supplies `env.memory`, the `unkernel` functions and the WASI Preview 1 calls used by this kernel. It reads the command line and initramfs from custom sections, then calls `_start`.
 
-The [reference host](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) switches tasks with JavaScript Promise Integration. Here, each task runs in a Spinel `Fiber` on the same Wardite instance. `wasm_switch_to` parks the current fiber. The host resumes an existing task or starts one at `ret_from_fork`.
+The [reference host](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) switches tasks with JavaScript Promise Integration. Here, each task runs in a Ruby `Fiber` on the same Wardite instance. `wasm_switch_to` parks the current fiber. The host resumes an existing task or starts one at `ret_from_fork`.
 
 This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Guest changes are temporary. Networking, SMP, snapshots, graphics, audio, physical devices and the kwemu and Wardite JITs are disabled or unsupported. The host implements only the interfaces exercised by these guests.
 
