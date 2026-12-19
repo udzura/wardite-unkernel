@@ -275,7 +275,7 @@ end
 
 runtime = RUBY_ENGINE
 unless RUBY_ENGINE == "spinel"
-  require "wardite/wasi"
+  require "wardite/efflorescence/wasi"
   abort "Use CRuby or Spinel" unless RUBY_ENGINE == "ruby"
   runtime = defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled? ? "yjit" : "cruby"
   if ENV["WARDITE_UNKERNEL_RUNTIME"] == "yjit" && runtime != "yjit"
