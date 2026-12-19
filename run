@@ -1,10 +1,16 @@
 #!/bin/sh
 set -eu
+for arg in "$@"; do
+  case "$arg" in
+    --data|--data=*) exec ruby "$(dirname "$0")/script/devices.rb" "$@" ;;
+  esac
+done
+
 cd "$(dirname "$0")"
 . ./script/fetch.sh
 
 usage() {
-  echo "usage: ./run [--runtime spinel|cruby|yjit] [base|alpine] [--console|--measure]"
+  echo "usage: ./run [--runtime spinel|cruby|yjit] [base|alpine] [--console|--measure] [--data FILE]"
 }
 
 invalid() {
@@ -36,7 +42,6 @@ guest=${guest:-alpine}
 
 mkdir -p build
 release=https://github.com/pithings/unkernel/releases/download/v0.3.0-261211-8c60aa6
-verify_sha256 ef3fa3e9fe5eddbbd6f7ba0a1b53366041b8ddd2fb49d0fcb501f2e958ad315d unkernel.names
 fetch_file build/unkernel.wasm 462be42ae29e3b0797dbb49fd55bf1a092d8b7f31c4dcd781c42038edd52d61b "$release/unkernel.wasm"
 if [ "$guest" = alpine ]; then
   fetch_file build/alpine.erofs 562fe5903b78ff621cb06ba89c16a07a62eb951fbbad3a2873975a09541c28bc "$release/alpine.erofs"
@@ -47,7 +52,7 @@ export SPINEL_WORKERS=2 WARDITE_MIR_WORKERS=1
 case "$runtime" in
   spinel)
     boot=./build/wardite-unkernel
-    if [ ! -x "$boot" ] || [ host.rb -nt "$boot" ] || [ build.sh -nt "$boot" ] || [ script/fetch.sh -nt "$boot" ]; then
+    if [ ! -x "$boot" ] || [ host.rb -nt "$boot" ] || [ devices.rb -nt "$boot" ] || [ build.sh -nt "$boot" ] || [ script/fetch.sh -nt "$boot" ]; then
       ./build.sh
     fi
     set -- "$boot" "$guest" ;;

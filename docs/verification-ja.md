@@ -1,5 +1,7 @@
 # unkernel を Wardite で起動する
 
+> 以下は Wardite 1.4.1 での初回の検証記録です。現在のホストは [Wardite 94e7f2d](https://github.com/udzura/wardite/tree/94e7f2dde0c4b030ab48be213e24b4dbdce54f52) を使い、import 一覧を動的に取得します。追加機能と現行の起動手順は [README](../README.md#keep-guest-files) を参照してください。
+
 macOS arm64 で、配布版の `unkernel.wasm` から **BusyBox と Alpine Linux 3.24.4 のシェルが起動した**。どちらもゲストで `uname -srm` が `Linux 7.3.8+ aarch64` を返し、電源断後に終了コード 0 を確認した。Alpine では `id` が `uid=1000(user)` を返した。自動試験に加え、Alpine では端末からの手入力も確認した。
 
 [Wardite v1.4.1](https://github.com/udzura/wardite/releases/tag/v1.4.1)（`00e126f`）のライブラリを [host.rb](../host.rb) と共に、リポジトリ指定の [Spinel a6454297](https://github.com/matz/spinel/commit/a6454297079f25e7d1d4d0d094ffdd45b3d9ac0b) でネイティブ実行ファイル `build/wardite-unkernel` にコンパイルした。Wardite 本体とゲストのバイナリは無変更。既定の Spinel 版は起動時に Node.js も CRuby も使わない。配布版の `wardite` コマンド単体ではホストが不足してリンクに失敗する。
