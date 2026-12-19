@@ -49,6 +49,8 @@ This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchrono
 
 ## Pinned inputs and license
 
+Copyright 2026 Uchio Kondo.
+
 The host code is licensed under [Apache-2.0](LICENSE). The upstream projects and downloaded images retain their own licenses.
 
 - [Wardite 1.4.1](https://github.com/udzura/wardite/tree/v1.4.1) from RubyGems.
