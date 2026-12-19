@@ -7,12 +7,22 @@
 | 再現コマンド | Spinel 版で確認した内容 |
 |---|---|
 | `./script/test-data` | 2 MiB と末尾の目印を kwdata に書き、電源断と再起動を挟んで長さと末尾を確認 |
-| `./script/test-exec` | Alpine でユーザー権限のコマンド実行、307,200 バイトの往復、標準エラー、終了コード 7 |
+| `./script/test-exec` | Alpine でユーザー権限のコマンド実行、連番と乱数のバイト列を各 307,200 バイト往復、標準エラー、終了コード 7 |
 | `./script/test-share` | 9P2000.L の読み取り専用マウント、新規ファイルの参照、書き込みとシンボリックリンクの拒否 |
 | `./script/test-net` | DHCP、DNS 設定、テスト用にホストのループバックを許可した HTTP の往復 |
 | `./script/test-display` | SDL のダミードライバーで 640×480 の表示パターン、mmap、キーの押下と解放 |
 
 ディスクの完了、受信フレーム、入力イベントは VM 側でキューに入れ、`wasm_host_irqs` の該当ビットを立てる。単一 CPU での確認で、物理ディスプレイや実キーボードを使った操作は未確認。
+
+### コマンド実行と起動のタイミング
+
+ログインシェルの起動中にコマンドを実行すると、終了コードが正しくても標準出力の末尾が欠けることがあった。[kwtty](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/guest/src/kwtty.c#L1395-L1426) は子プロセスの終了後、出力の転送が 50 ms 進まないと読み取りを打ち切る。そこで最初のプロンプトを待ち、kwtty の `OPENED` を受けてから標準入力を 4 KiB 以下に区切って送る。標準出力・標準エラー・終了状態はそれぞれ vsock から取得する。ゲストの時計とタイムアウトは変更していない。
+
+### TCP の処理をどこで行うか
+
+Alpine で `wget` を実行すると、ゲストの Linux がソケットを管理し、TCP の送受信を処理する。[kwnet](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/kernel/patches/linux/wasm-kwnet-an-Ethernet-device-backed-by-the-JavaScri.patch#L6-L17) は仮想 NIC で、ゲストとホストの間では Ethernet フレームを受け渡す。
+
+[公式の JavaScript ホスト](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/net.ts#L3-L18) はゲストからの TCP 接続を終端し、外部への接続をバックエンドに渡す。ここでは [libslirp を使うヘルパー](../native/kwnet.c) がゲスト側の接続を終端し、ホスト OS のソケットで接続先と通信する。[Ruby 側](../lib/wardite/unkernel/kwnet.rb) は kwnet から任された TCP セグメントの分割とチェックサム計算を行う。ホストからゲストにコマンドを送る `--exec` は vsock を使うので、ネットワークを無効にしたまま利用できる。
 
 ## 初回の検証記録（Wardite 1.4.1）
 
