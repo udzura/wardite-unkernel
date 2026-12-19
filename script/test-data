@@ -3,10 +3,11 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-printf 'echo KW-PERSISTED > "$HOME/marker"\nsync\nsudo poweroff -f\n' |
+printf 'dd if=/dev/zero of="$HOME/marker" bs=262144 count=8 && echo KW-PERSISTED >> "$HOME/marker"\nsync\nsudo poweroff -f\n' |
   ./run alpine --data "$tmp/disk" --console > "$tmp/first" 2>&1 || { tail -25 "$tmp/first"; exit 1; }
 grep -q 'reboot: Power down' "$tmp/first"
-printf 'cat "$HOME/marker"\nsudo poweroff -f\n' |
+printf 'stat -c %%s "$HOME/marker" && dd if="$HOME/marker" bs=262144 skip=8 2>/dev/null\nsudo poweroff -f\n' |
   ./run alpine --data "$tmp/disk" --console > "$tmp/second" 2>&1 || { tail -25 "$tmp/second"; exit 1; }
+tr -d '\r' < "$tmp/second" | grep -Ex '[[:space:]]*2097165'
 tr -d '\r' < "$tmp/second" | grep -x KW-PERSISTED
 grep -q 'reboot: Power down' "$tmp/second"
