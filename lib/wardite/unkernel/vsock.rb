@@ -12,11 +12,11 @@ module Wardite
 
       class Stream
         attr_reader :local, :remote, :service
-        attr_accessor :sent, :consumed, :pending, :connected
+        attr_accessor :sent, :consumed, :advertised, :pending, :connected
 
         def initialize(local, remote, service)
           @local, @remote, @service = local, remote, service
-          @sent = @consumed = 0
+          @sent = @consumed = @advertised = 0
           @pending = +"".b
           @connected = false
         end
@@ -99,13 +99,18 @@ module Wardite
             stream.sent = (stream.sent + chunk.bytesize) & MASK
             available -= chunk.bytesize
           end
-          emit(stream, CREDIT) if op == QUERY || op == DATA
+          # Every response piggybacks the consumed count. A separate IRQ
+          # for each small read can delay kwtty while it drains the pipes.
+          unreported = (stream.consumed - stream.advertised) & MASK
+          threshold = [WINDOW, window.zero? ? WINDOW : window].min / 2
+          emit(stream, CREDIT) if op == QUERY || unreported > threshold
         end
       end
 
       private
 
       def emit(stream, op, bytes = "".b)
+        stream.advertised = stream.consumed
         header = [2, 3, stream.local, stream.remote, bytes.bytesize, 1, op, 0, WINDOW, stream.consumed]
         @send_packet.call(header.pack(HEADER) + bytes)
       end

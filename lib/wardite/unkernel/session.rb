@@ -28,7 +28,7 @@ module Wardite
         unless @ready.pop(timeout: @timeout)
           stop
           @thread.value
-          raise IOError, "guest failed to start kwvsock"
+          raise IOError, "guest failed to reach the shell with kwvsock"
         end
         self
       end
@@ -142,6 +142,8 @@ module Wardite
           @out.write([@disk ? @disk.size : 0].pack("Q<"))
         when "S"
           @vsock = Vsock.new(*body.unpack("V2")) { |packet| deliver("V", packet) }
+        when "R"
+          raise IOError, "kwvsock unavailable" unless @vsock
           @ready << true
         when "V"
           @vsock.receive(body)
