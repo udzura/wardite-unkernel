@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "optparse"
+require_relative "command_output"
 require_relative "../lib/wardite/unkernel"
 
 options = {}
@@ -22,8 +23,8 @@ begin
   options[:guest] = ARGV.first if ARGV.first
   if command
     result = Wardite::Unkernel.boot(**options) { |linux| linux.exec(*command) }
-    STDOUT.write(result.stdout)
-    STDERR.write(result.stderr)
+    CommandOutput.write(STDOUT, result.stdout)
+    CommandOutput.write(STDERR, result.stderr)
     exit(result.exitstatus || 128 + result.termsig)
   end
   if options[:share]
