@@ -179,6 +179,9 @@ The viewer keeps at most one frame request outstanding. It requests up to
 on guest execution and transfer time. Consecutive pointer motions share a
 packet while retaining total relative movement and the last absolute
 position. A pending input interrupt can defer a screen copy by one host poll.
+With a framebuffer attached, the VM also checks the device pipe at task
+switches and scheduler yields. These checks raise IRQ 5 on input and leave
+framebuffer transfers to the regular clock and idle polls.
 
 With `display: true` the Ruby API exposes `linux.display.mode` (width,
 height, stride, fourcc), `pixels` and `key(code, down)` using Linux evdev
