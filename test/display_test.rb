@@ -7,14 +7,24 @@ require_relative "../lib/wardite/unkernel/display"
 class DisplayTest < Minitest::Test
   class Screen < Wardite::Unkernel::Display
     attr_accessor :time
+    attr_reader :updates
+
+    Viewer = Struct.new(:updates) do
+      def write_image(*args)
+        updates << args
+      end
+
+      def close; end
+    end
 
     def now
       time || super
     end
 
     def open_viewer
+      @updates = []
       @ready << true
-      File.open(File::NULL, "w")
+      Viewer.new(@updates)
     end
 
     def event(*values)
@@ -85,6 +95,36 @@ class DisplayTest < Minitest::Test
 
   def test_invalid_mode
     assert_raises(ArgumentError) { Wardite::Unkernel::Session.new(display: true, pointer: :invalid) }
+  end
+
+  def test_only_changed_rows_reach_viewer_and_old_pixels_remain_immutable
+    start
+    mode = [1, 4, 6, 0x34325258]
+    @screen.attach(mode.pack("V4"))
+    @screen.show(".".b * 24)
+    original = @screen.pixels
+    @screen.show("".b, delta: true)
+    assert_same original, @screen.pixels
+    @screen.show([0, 1, "abcdef", 3, 1, "UVWXYZ"].pack("V2a6V2a6"), delta: true)
+    assert_equal "." * 24, original
+    assert_equal "abcdef............UVWXYZ", @screen.pixels
+    assert_predicate @screen.pixels, :frozen?
+    assert_equal [[mode, original], [mode, "abcdef", 0, 1, false], [mode, "UVWXYZ", 3, 1, true]], @screen.updates
+  end
+
+  def test_invalid_rows_do_not_partially_update_screen
+    start
+    @screen.attach([1, 4, 4, 0x34325258].pack("V4"))
+    @screen.show(".".b * 16)
+    [ [0, 1, "row!", 0, 1, "more"].pack("V2a4V2a4"), [4, 1, "oops"].pack("V2a4"),
+      [0, 0].pack("V2"), [0, 1].pack("V2"), "x" ].each do |bad|
+      assert_raises(IOError) { @screen.show(bad, delta: true) }
+    end
+    assert_equal "." * 16, @screen.pixels
+    assert_equal 1, @screen.updates.size
+    @screen.attach("".b)
+    @screen.attach([1, 4, 4, 0x34325258].pack("V4"))
+    assert_raises(IOError) { @screen.show("".b, delta: true) }
   end
 
   def test_latest_motion_precedes_button_and_key

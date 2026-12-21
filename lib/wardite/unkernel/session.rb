@@ -199,6 +199,7 @@ module Wardite
         when "A" then @display.attach(body)
         when "M" then @display.mask = body.unpack1("V")
         when "F" then @display.show(body)
+        when "D" then @display.show(body, delta: true)
         when "N"
           Kwnet.transmit(body) { |frame| @network.write(frame) }
         when "S"
