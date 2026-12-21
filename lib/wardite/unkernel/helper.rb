@@ -49,8 +49,8 @@ module Wardite
         @socket.write([bytes.bytesize].pack("n") + bytes)
       end
 
-      def write_image(mode, bytes)
-        @socket.write(mode.take(3).pack("V3"), bytes)
+      def write_image(mode, bytes, row = 0, count = mode[1], present = true)
+        @socket.write([*mode.take(3), row, count, present ? 1 : 0].pack("V6"), bytes)
       end
 
       def close

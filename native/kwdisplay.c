@@ -62,7 +62,7 @@ static void motion(SDL_Window *window, SDL_MouseMotionEvent *move) {
     input(3, absolute(move->x, w), absolute(move->y, h), move->xrel, move->yrel);
 }
 
-static int events(SDL_Window *window) {
+static int events(SDL_Window *window, int *redraw) {
     SDL_Event e;
     SDL_MouseMotionEvent move = {0};
     while (SDL_PollEvent(&e)) {
@@ -74,6 +74,8 @@ static int events(SDL_Window *window) {
         switch (e.type) {
         case SDL_QUIT: input(5, 0, 0, 0, 0); return 0;
         case SDL_WINDOWEVENT:
+            if (e.window.event == SDL_WINDOWEVENT_EXPOSED ||
+                e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) *redraw = 1;
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) input(5, 0, 0, 0, 0);
             break;
         case SDL_KEYDOWN: case SDL_KEYUP: {
@@ -121,25 +123,36 @@ int main(int argc, char **argv) {
     uint8_t *pixels = malloc(4194304);
     if (!pixels) return 1;
     input(0, 0, 0, 0, 0);
-    while (events(window)) {
+    int redraw = 0;
+    while (events(window, &redraw)) {
+        if (redraw && texture) {
+            if (SDL_RenderCopy(renderer, texture, NULL, NULL) != 0) goto fail;
+            SDL_RenderPresent(renderer);
+            redraw = 0;
+        }
         struct pollfd channel = {0, POLLIN, 0};
         int ready = poll(&channel, 1, (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) ? 4 : 16);
         if (ready < 0 && errno != EINTR) return 1;
         if (ready <= 0) continue;
-        uint32_t header[3];
+        uint32_t header[6];
         if (!transfer(header, sizeof header, 0)) break;
         unsigned w = SDL_SwapLE32(header[0]), h = SDL_SwapLE32(header[1]), stride = SDL_SwapLE32(header[2]);
         if (!w || !h || w > 4096 || h > 4096 || stride < w * 4 || stride > 4194304 / h) return 1;
-        if (!transfer(pixels, stride * h, 0)) break;
+        unsigned y = SDL_SwapLE32(header[3]), rows = SDL_SwapLE32(header[4]);
+        if (!rows || y >= h || rows > h - y) return 1;
+        if (!transfer(pixels, stride * rows, 0)) break;
         if (width != w || height != h) {
+            if (y || rows != h) return 1;
             SDL_DestroyTexture(texture);
             texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, w, h);
             if (!texture) goto fail;
             width = w;
             height = h;
         }
-        if (SDL_UpdateTexture(texture, NULL, pixels, stride) != 0 ||
-            SDL_RenderCopy(renderer, texture, NULL, NULL) != 0) goto fail;
+        SDL_Rect rect = {0, (int)y, (int)w, (int)rows};
+        if (SDL_UpdateTexture(texture, &rect, pixels, stride) != 0) goto fail;
+        if (!header[5]) continue;
+        if (SDL_RenderCopy(renderer, texture, NULL, NULL) != 0) goto fail;
         SDL_RenderPresent(renderer);
     }
     free(pixels);

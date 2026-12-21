@@ -183,6 +183,13 @@ With a framebuffer attached, the VM also checks the device pipe at task
 switches and scheduler yields. These checks raise IRQ 5 on input and leave
 framebuffer transfers to the regular clock and idle polls.
 
+The first frame after each attach is sent in full. Later replies carry
+only changed runs of scanlines (including stride padding), an empty
+acknowledgment for an unchanged screen, or a full frame when smaller.
+The VM still reads the guest buffer on every request. The controller
+keeps immutable complete pixel snapshots and the viewer updates the
+corresponding SDL texture rows before presenting once.
+
 With `display: true` the Ruby API exposes `linux.display.mode` (width,
 height, stride, fourcc), `pixels` and `key(code, down)` using Linux evdev
 key codes. Run `./script/test-display` for an SDL dummy-driver test of

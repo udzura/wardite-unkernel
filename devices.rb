@@ -16,7 +16,8 @@ class DeviceLink
     @buffer = "".b
     @vsock = [] #: Array[String]
     @network = [] #: Array[String]
-    @pixels = @pixel_size = 0
+    @pixels = @pixel_size = @stride = 0
+    @previous = "".b
     @input = "".b
     @frame_pending = false
   end
@@ -76,16 +77,63 @@ class DeviceLink
   # @rbs m: Wardite::Memory
   def framebuffer(m, addr, width, height, stride, format)
     @pixels = @pixel_size = 0
+    @previous = "".b
     if addr != 0 && width > 0 && height > 0 && stride >= width * 4 &&
         stride * height <= 4194304 && m.range?(addr, stride * height) &&
         (format == 0x34325258 || format == 0x34325241)
       @pixels = addr
+      @stride = stride
       @pixel_size = stride * height
       send_frame("A", [width, height, stride, format].pack("V4"))
     else
       send_frame("A", "".b)
     end
     0
+  end
+
+  # D consists of consecutive (first row, row count, bytes) runs. Include
+  # padding so the controller's raw pixels always match the guest buffer.
+  # @rbs frame: String
+  # @rbs return: String
+  def changed_rows(frame)
+    changes = +"".b
+    row = 0
+    start = -1
+    height = frame.bytesize / @stride
+    while row <= height
+      offset = row * @stride
+      if row < height && frame.byteslice(offset, @stride) != @previous.byteslice(offset, @stride)
+        start = row if start < 0
+      elsif start >= 0
+        changes << [start, row - start].pack("V2")
+        changes << frame.byteslice(start * @stride, (row - start) * @stride).to_s
+        start = -1
+      end
+      row += 1
+    end
+    changes
+  end
+
+  # @rbs m: Wardite::Memory
+  def send_pixels(m)
+    frame = @pixels == 0 ? "".b : m.read_bytes(@pixels, @pixel_size)
+    tag = "F"
+    payload = frame
+    unless @previous.empty?
+      if frame == @previous
+        send_frame("D", "".b)
+        return
+      end
+      changes = changed_rows(frame)
+      if changes.bytesize < frame.bytesize
+        tag = "D"
+        payload = changes
+      end
+    end
+    @previous = frame
+    @writer.write(tag + [payload.bytesize].pack("V"))
+    @writer.write(payload) unless payload.empty?
+    @writer.flush
   end
 
   # @rbs m: Wardite::Memory
@@ -201,10 +249,7 @@ class DeviceLink
     # Defer at most once so a stream of pointer events cannot starve video.
     if video && @frame_pending && (deferred || !input_ready)
       @frame_pending = false
-      pixels = @pixels == 0 ? "".b : m.read_bytes(@pixels, @pixel_size)
-      @writer.write("F" + [pixels.bytesize].pack("V"))
-      @writer.write(pixels) unless pixels.empty?
-      @writer.flush
+      send_pixels(m)
       delivered = true
     end
     delivered

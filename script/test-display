@@ -9,15 +9,20 @@ require_relative "../lib/wardite/unkernel/display"
 packets = Queue.new
 viewer = Wardite::Unkernel::Display.new { |tag, _body| packets << tag }
 begin
-  viewer.attach([2, 1, 8, 0x34325258].pack("V4"))
+  viewer.attach([2, 6, 8, 0x34325258].pack("V4"))
   raise "missing initial request" unless packets.pop(timeout: 2) == "P"
   viewer.mask = 1
   viewer.key(30, true)
   viewer.key(30, false)
   raise "keys blocked behind video" unless 2.times.all? { packets.pop(timeout: 2) == "K" }
   raise "duplicate frame request" if packets.pop(timeout: 0.1)
-  viewer.show("x" * 8)
+  viewer.show("x" * 48)
   raise "refresh stopped after input" unless packets.pop(timeout: 2) == "P"
+  viewer.show([0, 1, "a" * 8, 5, 1, "b" * 8].pack("V2a8V2a8"), delta: true)
+  raise "rows out of sync" unless viewer.pixels == "a" * 8 + "x" * 32 + "b" * 8
+  raise "refresh stopped after rows" unless packets.pop(timeout: 2) == "P"
+  viewer.show("".b, delta: true)
+  raise "idle frame stalled" unless packets.pop(timeout: 2) == "P"
 ensure
   viewer.close
 end

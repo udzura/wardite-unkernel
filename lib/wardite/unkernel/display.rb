@@ -38,13 +38,20 @@ module Wardite
         end
       end
 
-      def show(data)
+      def show(data, delta: false)
         mode = @lock.synchronize do
           @waiting = false
           @changed.signal
           @mode
         end
-        return unless mode && data.bytesize == mode[1] * mode[2]
+        return unless mode
+        if delta
+          raise IOError, "missing framebuffer" unless @pixels
+          return if data.empty?
+          apply_rows(mode, data)
+          return
+        end
+        return unless data.bytesize == mode[1] * mode[2]
         @pixels = data.freeze
         @viewer.write_image(mode, data)
       rescue Errno::EPIPE, Errno::ECONNRESET
@@ -85,6 +92,31 @@ module Wardite
       end
 
       private
+
+      def apply_rows(mode, data)
+        height, stride = mode.values_at(1, 2)
+        frame = @pixels.dup
+        pos = next_row = 0
+        updates = []
+        while pos < data.bytesize
+          row, count = data.unpack("V2", offset: pos)
+          pos += 8
+          unless count && count > 0 && row >= next_row && row + count <= height &&
+                 pos + count * stride <= data.bytesize
+            raise IOError, "invalid framebuffer rows"
+          end
+          length = stride * count
+          bytes = data.byteslice(pos, length)
+          frame[row * stride, length] = bytes
+          updates << [row, count, bytes]
+          pos += length
+          next_row = row + count
+        end
+        @pixels = frame.freeze
+        updates.each_with_index do |(row, count, bytes), i|
+          @viewer.write_image(mode, bytes, row, count, i == updates.size - 1)
+        end
+      end
 
       def open_viewer
         Helper.new("kwdisplay", "sdl2") { |event| input(event) }

@@ -121,6 +121,30 @@ class LinkTest < Minitest::Test
     assert_equal 0, @link.input_read(@mem, 512, 2)
   end
 
+  def frame
+    @responses.write(["P", 0].pack("aV"))
+    assert @link.pump(@mem)
+    tag, length = @requests.read(5).unpack("aV")
+    [tag, @requests.read(length)]
+  end
+
+  def test_sparse_full_and_unchanged_frames_with_padding
+    @link.framebuffer(@mem, 1024, 2, 10, 12, 0x34325258)
+    @requests.read(21)
+    assert_equal ["F", "\0" * 120], frame
+    assert_equal ["D", ""], frame
+    @mem.write_bytes(1024 + 12, "x" * 24)
+    @mem.write_bytes(1024 + 119, "z")
+    rows = [1, 2, "x" * 24, 9, 1, "\0" * 11 + "z"].pack("V2a24V2a12")
+    assert_equal ["D", rows], frame
+    assert_equal ["D", ""], frame
+    @mem.write_bytes(1024, "a" * 120)
+    assert_equal ["F", "a" * 120], frame
+    @link.framebuffer(@mem, 1024, 2, 10, 12, 0x34325258)
+    @requests.read(21)
+    assert_equal ["F", "a" * 120], frame
+  end
+
   def test_framebuffer_rejects_bad_ranges_and_clears_on_detach
     @link.framebuffer(@mem, 4092, 2, 1, 8, 0x34325258)
     assert_equal ["A", 0], @requests.read(5).unpack("aV")
