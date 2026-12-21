@@ -56,9 +56,21 @@ static int absolute(int pos, int size) {
     return pos >= size - 1 ? 32767 : (int)((int64_t)pos * 32767 / (size - 1));
 }
 
+static void motion(SDL_Window *window, SDL_MouseMotionEvent *move) {
+    int w, h;
+    SDL_GetWindowSize(window, &w, &h);
+    input(3, absolute(move->x, w), absolute(move->y, h), move->xrel, move->yrel);
+}
+
 static int events(SDL_Window *window) {
     SDL_Event e;
+    SDL_MouseMotionEvent move = {0};
     while (SDL_PollEvent(&e)) {
+        // Merge adjacent motions only. Flush before any button or key.
+        if (move.type && e.type != SDL_MOUSEMOTION) {
+            motion(window, &move);
+            move.type = 0;
+        }
         switch (e.type) {
         case SDL_QUIT: input(5, 0, 0, 0, 0); return 0;
         case SDL_WINDOWEVENT:
@@ -76,14 +88,23 @@ static int events(SDL_Window *window) {
             break;
         }
         case SDL_MOUSEMOTION: {
-            int w, h;
-            SDL_GetWindowSize(window, &w, &h);
-            input(3, absolute(e.motion.x, w), absolute(e.motion.y, h), e.motion.xrel, e.motion.yrel);
+            if (move.type) {
+                int64_t dx = (int64_t)move.xrel + e.motion.xrel;
+                int64_t dy = (int64_t)move.yrel + e.motion.yrel;
+                if (dx < INT32_MIN || dx > INT32_MAX || dy < INT32_MIN || dy > INT32_MAX) {
+                    motion(window, &move);
+                } else {
+                    e.motion.xrel = (Sint32)dx;
+                    e.motion.yrel = (Sint32)dy;
+                }
+            }
+            move = e.motion;
             break;
         }
         case SDL_MOUSEWHEEL: input(4, e.wheel.y, 0, 0, 0); break;
         }
     }
+    if (move.type) motion(window, &move);
     return 1;
 }
 
@@ -102,7 +123,7 @@ int main(int argc, char **argv) {
     input(0, 0, 0, 0, 0);
     while (events(window)) {
         struct pollfd channel = {0, POLLIN, 0};
-        int ready = poll(&channel, 1, 16);
+        int ready = poll(&channel, 1, (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) ? 4 : 16);
         if (ready < 0 && errno != EINTR) return 1;
         if (ready <= 0) continue;
         uint32_t header[3];

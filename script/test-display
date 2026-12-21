@@ -4,6 +4,24 @@
 ENV["SDL_VIDEODRIVER"] = "dummy"
 require_relative "../lib/wardite/unkernel"
 
+require_relative "../lib/wardite/unkernel/display"
+
+packets = Queue.new
+viewer = Wardite::Unkernel::Display.new { |tag, _body| packets << tag }
+begin
+  viewer.attach([2, 1, 8, 0x34325258].pack("V4"))
+  raise "missing initial request" unless packets.pop(timeout: 2) == "P"
+  viewer.mask = 1
+  viewer.key(30, true)
+  viewer.key(30, false)
+  raise "keys blocked behind video" unless 2.times.all? { packets.pop(timeout: 2) == "K" }
+  raise "duplicate frame request" if packets.pop(timeout: 0.1)
+  viewer.show("x" * 8)
+  raise "refresh stopped after input" unless packets.pop(timeout: 2) == "P"
+ensure
+  viewer.close
+end
+
 Wardite::Unkernel.boot(display: true) do |linux|
   display = linux.display
   job = Thread.new { linux.exec("glimmer", "--test", "4", "--no-sound", user: "0", timeout: 120) }

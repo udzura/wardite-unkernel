@@ -165,6 +165,12 @@ poweroff in console mode. Closing the viewer alone leaves the guest running.
 The controller requests at most one frame at a time. The VM reads the
 current XRGB8888 or ARGB8888 buffer, including its row stride, and queues
 kwinput keyboard, relative mouse and absolute pointer events on IRQ 5.
+The viewer keeps at most one frame request outstanding. It requests up to
+30 frames per second, or 60 for 250 ms after input. Actual refresh depends
+on guest execution and transfer time. Consecutive pointer motions share a
+packet while retaining total relative movement and the last absolute
+position. A pending input interrupt can defer a screen copy by one host poll.
+
 With `display: true` the Ruby API exposes `linux.display.mode` (width,
 height, stride, fourcc), `pixels` and `key(code, down)` using Linux evdev
 key codes. Run `./script/test-display` for an SDL dummy-driver test of

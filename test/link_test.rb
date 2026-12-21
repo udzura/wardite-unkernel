@@ -63,6 +63,32 @@ class LinkTest < Minitest::Test
     assert_equal 12, @mem.read_u32(256)
   end
 
+  def test_input_precedes_a_frame_and_cannot_starve_it
+    key = ["K", 12, 0, 1, 30, 0, 1].pack("aVv4l<")
+    @link.framebuffer(@mem, 1024, 2, 1, 8, 0x34325258)
+    @requests.read(21)
+    @responses.write(["P", 0].pack("aV") + key)
+    assert @link.pump(@mem)
+    assert_equal 32, @mem.read_u32(256)
+    assert @link.frame_pending
+    assert_nil IO.select([@requests], nil, nil, 0)
+    @mem.write_bytes(1024, "updated!")
+    @responses.write(key)
+    assert @link.pump(@mem)
+    refute @link.frame_pending
+    assert_equal ["F", 8, "updated!"], @requests.read(13).unpack("aVa8")
+    assert_equal 2, @link.input_read(@mem, 512, 4)
+  end
+
+  def test_deferred_frame_needs_no_other_device_traffic
+    @responses.write(["K", 12, 0, 1, 30, 0, 1, "P", 0].pack("aVv4l<aV"))
+    assert @link.pump(@mem)
+    assert @link.frame_pending
+    assert @link.pump(@mem)
+    assert_equal ["F", 0], @requests.read(5).unpack("aV")
+    refute @link.pump(@mem)
+  end
+
   def test_input_irq_and_split_read
     key = [0, 1, 30, 0, 1].pack("v4l<")
     sync = "\0" * 12

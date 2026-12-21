@@ -148,6 +148,8 @@ class KernelHost
       readers << link.reader if link
       if link && m.read_u32(link.irq) != 0
         woke = true
+      elsif link && link.frame_pending
+        woke = link.pump(m)
       elsif readers.empty?
         sleep(timeout) if timeout > 0
       elsif IO.select(readers, nil, nil, timeout)

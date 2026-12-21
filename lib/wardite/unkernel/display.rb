@@ -12,36 +12,37 @@ module Wardite
         @mask = 0
         @down = {}
         @lock = Mutex.new
+        @changed = ConditionVariable.new
         @waiting = false
+        @last_request = @active_until = 0.0
         @ready = Queue.new
         @viewer = Helper.new("kwdisplay", "sdl2") { |event| input(event) }
         unless @ready.pop(timeout: 10)
           @viewer.close
           raise IOError, "SDL display did not start"
         end
-        @refresh = Thread.new do
-          loop do
-            sleep(1.0 / 30)
-            if @mode && !@waiting
-              @waiting = true
-              @deliver.call("P", "".b)
-            end
-          end
-        end
+        @refresh = Thread.new { refresh }
       end
 
       def attach(body)
-        @mode = body.empty? ? nil : body.unpack("V4")
-        @pixels = nil
+        @lock.synchronize do
+          @mode = body.empty? ? nil : body.unpack("V4")
+          @pixels = nil
+          @changed.signal
+        end
       end
 
       def show(data)
-        @waiting = false
-        return unless @mode && data.bytesize == @mode[1] * @mode[2]
+        mode = @lock.synchronize do
+          @waiting = false
+          @changed.signal
+          @mode
+        end
+        return unless mode && data.bytesize == mode[1] * mode[2]
         @pixels = data.freeze
-        @viewer.write_image(@mode, data)
+        @viewer.write_image(mode, data)
       rescue Errno::EPIPE, Errno::ECONNRESET
-        @mode = nil
+        @lock.synchronize { @mode = nil }
       end
 
       def close
@@ -63,6 +64,29 @@ module Wardite
       end
 
       private
+
+      # Start the next interval when requesting a frame. A slow reply can
+      # be followed immediately by a new request without queuing duplicates.
+      def refresh
+        @lock.synchronize do
+          loop do
+            unless @mode && !@waiting
+              @changed.wait(@lock)
+              next
+            end
+            now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            interval = now < @active_until ? 1.0 / 60 : 1.0 / 30
+            delay = @last_request + interval - now
+            if delay > 0
+              @changed.wait(@lock, delay)
+            else
+              @waiting = true
+              @last_request = now
+              @deliver.call("P", "".b)
+            end
+          end
+        end
+      end
 
       def release(keep)
         @down.keys.each do |dev, code|
@@ -89,6 +113,8 @@ module Wardite
           bytes << [dev, type, code, 0, value].pack("v4l<")
         end
         @deliver.call("K", bytes)
+        @active_until = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.25
+        @changed.signal
       end
 
       def input(event)

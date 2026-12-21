@@ -4,7 +4,7 @@
 # Dedicated pipes to the optional Ruby device process. The terminal stays
 # on fd 0/1. A frame is a one-byte tag, a u32le length and binary data.
 class DeviceLink
-  attr_reader :size, :reader
+  attr_reader :size, :reader, :frame_pending
   attr_accessor :irq
 
   # @rbs @pending: Hash[Integer, Array[Integer]]
@@ -18,6 +18,7 @@ class DeviceLink
     @network = [] #: Array[String]
     @pixels = @pixel_size = 0
     @input = "".b
+    @frame_pending = false
   end
 
   def initialize(template)
@@ -156,9 +157,14 @@ class DeviceLink
   # block the VM or turn into a timer expiration.
   # @rbs m: Wardite::Memory
   def pump(m)
-    return false unless IO.select([@reader], nil, nil, 0.0)
-    @buffer << @reader.readpartial(65536)
+    deferred = @frame_pending
+    if IO.select([@reader], nil, nil, 0.0)
+      @buffer << @reader.readpartial(65536)
+    elsif !deferred
+      return false
+    end
     delivered = false
+    input_ready = false
     while @buffer.bytesize >= 5
       length = @buffer.byteslice(1, 4).to_s.unpack1("V")
       raise "oversized device packet" if length > 1048576
@@ -168,11 +174,12 @@ class DeviceLink
       @buffer = @buffer.byteslice(5 + length, @buffer.bytesize).to_s
       case tag
       when 80 # P, one outstanding request for the current framebuffer
-        send_frame("F", @pixels == 0 ? "".b : m.read_bytes(@pixels, @pixel_size))
+        @frame_pending = true
       when 75 # K, packed kwinput events
         if body.bytesize % 12 == 0 && @input.bytesize + body.bytesize <= 4096 * 12
           @input << body
           raise_irq(m, 5)
+          input_ready = true
         end
       when 78 # N
         if @network.size < 256
@@ -187,6 +194,16 @@ class DeviceLink
       else
         raise "unknown device packet"
       end
+      delivered = true
+    end
+    # Let the kernel handle a new input IRQ before copying a full screen.
+    # Defer at most once so a stream of pointer events cannot starve video.
+    if @frame_pending && (deferred || !input_ready)
+      @frame_pending = false
+      pixels = @pixels == 0 ? "".b : m.read_bytes(@pixels, @pixel_size)
+      @writer.write("F" + [pixels.bytesize].pack("V"))
+      @writer.write(pixels) unless pixels.empty?
+      @writer.flush
       delivered = true
     end
     delivered
