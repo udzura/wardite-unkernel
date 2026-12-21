@@ -2,10 +2,11 @@
 
 ## 拡張ホストでの検証
 
-[Wardite 94e7f2d](https://github.com/udzura/wardite/tree/94e7f2dde0c4b030ab48be213e24b4dbdce54f52) に固定し、カーネルの import と起動用セクションをロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
+[Wardite 3f6ffac](https://github.com/udzura/wardite/tree/3f6ffac2ef8b09cec50d673ab83a4891f8850674) に固定し、カーネルの import と起動用セクションをロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
 
 | 再現コマンド | Spinel 版で確認した内容 |
 |---|---|
+| `./script/test-jit` | `kwemu_jit: true` でシェルのループを実行し、生成 Wasm の登録件数、失敗件数と電源断を確認 |
 | `./script/test-data` | 2 MiB と末尾の目印を kwdata に書き、電源断と再起動を挟んで長さと末尾を確認 |
 | `./script/test-exec` | Alpine でユーザー権限のコマンド実行、連番と乱数のバイト列を各 307,200 バイト往復、標準エラー、終了コード 7 |
 | `./script/test-share` | 9P2000.L の読み取り専用マウント、新規ファイルの参照、書き込みとシンボリックリンクの拒否 |
@@ -23,6 +24,8 @@
 Alpine で `wget` を実行すると、ゲストの Linux がソケットを管理し、TCP の送受信を処理する。[kwnet](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/kernel/patches/linux/wasm-kwnet-an-Ethernet-device-backed-by-the-JavaScri.patch#L6-L17) は仮想 NIC で、ゲストとホストの間では Ethernet フレームを受け渡す。
 
 [公式の JavaScript ホスト](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/net.ts#L3-L18) はゲストからの TCP 接続を終端し、外部への接続をバックエンドに渡す。ここでは [libslirp を使うヘルパー](../native/kwnet.c) がゲスト側の接続を終端し、ホスト OS のソケットで接続先と通信する。[Ruby 側](../lib/wardite/unkernel/kwnet.rb) は kwnet から任された TCP セグメントの分割とチェックサム計算を行う。ホストからゲストにコマンドを送る `--exec` は vsock を使うので、ネットワークを無効にしたまま利用できる。
+
+`./run alpine --kwemu-jit --measure` ではゲストの kwemu が頻出する AArch64 命令列を Wasm に変換する。ホストはメモリと関数テーブルを共有してコンパイルを完了し、関数を差し替える。解放時には元の関数に戻す。生成と呼び出しのコストがあるため既定では無効にしている。Wardite 自身の MIR JIT も無効のまま。
 
 ## 初回の検証記録（Wardite 1.4.1）
 

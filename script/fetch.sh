@@ -37,13 +37,13 @@ unpack_gem() (
   mv "$tmp" "$target"
 )
 
-# Includes the task lifecycle and host binding APIs in Wardite PRs 112–119.
-wardite_rev=94e7f2dde0c4b030ab48be213e24b4dbdce54f52
+# Includes prepared Wasm table entries and the MIR dispatch optimizations.
+wardite_rev=3f6ffac2ef8b09cec50d673ab83a4891f8850674
 wardite=build/wardite-$wardite_rev
 fetch_wardite() (
   set -eu
   if [ -d "$wardite" ]; then exit; fi
-  fetch_file "$wardite.tar.gz" d24aaeaf5a0f0dbf4482f0e8840894a59cf479b81525b809ae4965a670257554 \
+  fetch_file "$wardite.tar.gz" 90c6e81a6fb7b6f84584fe74943a699473eb8cceb8d470481931707e0769f3a4 \
     "https://codeload.github.com/udzura/wardite/tar.gz/$wardite_rev"
   tmp=$(mktemp -d build/wardite.XXXXXXXX)
   trap 'rm -rf "$tmp"' EXIT

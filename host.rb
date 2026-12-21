@@ -3,10 +3,12 @@
 # Diagnostic host for pithings/unkernel v0.3.0-261211-8c60aa6, one CPU.
 require "wardite"
 require_relative "devices"
+require_relative "kwemu"
 
 class KernelHost
   # @rbs @devices: DeviceLink?
   def initialize(alpine, console)
+    @kwemu = Kwemu.new(ENV["WARDITE_KWEMU_JIT"] == "1")
     @devices = nil
     @data_index = alpine ? 1 : 0
     @initrd = "".b
@@ -246,7 +248,12 @@ class KernelHost
     uk.register_function(:wasm_driver_net_init, -> (_s, _a) { -1 })
     uk.register_function(:wasm_driver_virtio_init, -> (_s, _a) { 0 })
     uk.register_function(:wasm_driver_console_size, -> (_s, _a) { 0 })
-    uk.register_function(:kw_host_jit_caps, -> (_s, _a) { 0 })
+    jit = @kwemu
+    uk.register_function(:kw_host_jit_caps, -> (_s, _a) { jit.caps })
+    uk.register_function(:kw_host_jit_compile, -> (s, a) {
+      jit.compile(s, a[0].value.to_i, a[1].value.to_i, a[2].value.to_i)
+    })
+    uk.register_function(:kw_host_jit_free, -> (_s, a) { jit.free(a[0].value.to_i) })
     uk.register_function(:wasm_driver_block_info, -> (s, a) { host.block_info(s.memories.fetch(0), a) })
     uk.register_function(:wasm_driver_block_submit, -> (s, a) { host.block_submit(s.memories.fetch(0), a[0].value.to_i) })
     link = @devices
@@ -324,6 +331,9 @@ class KernelHost
   end
 
   def finish(code)
+    if @kwemu.caps != 0
+      $stderr.puts "[kwemu] compiled=#{@kwemu.compiled} failed=#{@kwemu.failed} freed=#{@kwemu.freed}"
+    end
     $stderr.puts "[host] exit=#{code} switches=#{@switches} forks=#{@forks} polls=#{@polls} yields=#{@yields} block_reads=#{@reads}"
     exit(code)
   end

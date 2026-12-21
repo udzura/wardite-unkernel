@@ -206,13 +206,32 @@ Both `--measure` and `./script/test` use Ruby to check the transcript and exit s
 
 The original samples used [commit 496afbc](https://github.com/udzura/wardite-unkernel/commit/496afbceae5f3c9015ef7bed7f3cb6c9b9c363fc) with a local copy of the host for CRuby. That copy replaced the Spinel-only guard with `require "wardite/wasi"`. The original external Python timer used the same event boundaries as the Ruby driver. Its `ruby` label corresponds to `--runtime cruby`.
 
+## Experimental kwemu JIT
+
+```sh
+./run alpine --kwemu-jit --measure
+./run alpine --kwemu-jit --exec uname -m
+./script/test-jit
+```
+
+Use `kwemu_jit: true` with `Wardite::Unkernel.boot`. This is off by default.
+The guest translates hot AArch64 blocks into Wasm. Wardite prepares each
+module using the kernel memory and table, then installs its `f` export
+over a stub. Freeing a block restores the stub. A compilation error leaves
+the table unchanged and reports failure to kwemu. The host advertises
+memory32 and table support only. Wardite's own native MIR JIT stays off.
+
+The console log includes compile, failure and free counts on shutdown.
+Compare with the same workload without `--kwemu-jit` since compiling and
+calling short blocks can cost more than interpreting them.
+
 ## How it works
 
 The standard Wardite CLI does not provide the kernel-specific imports. [The host](host.rb) supplies `env.memory`, the `unkernel` functions and the WASI Preview 1 calls used by this kernel. It reads the command line and initramfs from custom sections, then calls `_start`.
 
 The [reference host](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) switches tasks with JavaScript Promise Integration. Here, each task runs in a Ruby `Fiber` on the same Wardite instance. `wasm_switch_to` parks the current fiber. The host resumes an existing task or starts one at `ret_from_fork`.
 
-This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Guest changes are temporary unless you attach a data disk. SMP, snapshots, audio, physical devices and the kwemu and Wardite JITs are disabled or unsupported. The host implements only the interfaces exercised by these guests.
+This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Guest changes are temporary unless you attach a data disk. SMP, snapshots, audio, physical devices and the Wardite JIT are disabled or unsupported. The host implements only the interfaces exercised by these guests.
 
 ## Pinned inputs and license
 
@@ -220,7 +239,7 @@ Copyright 2026 Uchio Kondo.
 
 The host code is licensed under [Apache-2.0](LICENSE). The upstream projects and downloaded images retain their own licenses.
 
-- [Wardite 94e7f2d](https://github.com/udzura/wardite/tree/94e7f2dde0c4b030ab48be213e24b4dbdce54f52) from the unmerged Wardite PR stack through #119. It provides the host bindings, custom sections and task lifecycle used here. The original timings above used the 1.4.1 release.
+- [Wardite 3f6ffac](https://github.com/udzura/wardite/tree/3f6ffac2ef8b09cec50d673ab83a4891f8850674) provides the host bindings, task lifecycle and generated Wasm table entries used here. The original timings above used the 1.4.1 release.
 - [Spinel a64542970](https://github.com/matz/spinel/tree/a6454297079f25e7d1d4d0d094ffdd45b3d9ac0b) with Prism 1.9.0 and RBS 4.0.1.
 - [unkernel v0.3.0-261211-8c60aa6](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6) with Linux 7.3.8+ and optional Alpine 3.24.4. See [upstream third-party notices](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/THIRD-PARTY.md).
 

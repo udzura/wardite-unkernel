@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "tmpdir"
+require_relative "../lib/wardite/unkernel"
+
+Dir.mktmpdir do |dir|
+  log = File.join(dir, "console")
+  Wardite::Unkernel.boot(kwemu_jit: true, log: log) do |guest|
+    result = guest.exec("sh", "-c", 'i=0; while [ "$i" -lt 1500 ]; do i=$((i+1)); done; echo "$i"')
+    raise "bad loop result" unless result.success? && result.stdout == "1500\n"
+  end
+  output = File.binread(log)
+  counts = output[/^\[kwemu\] compiled=[1-9]\d* failed=0 freed=\d+/]
+  raise "kwemu did not compile cleanly" unless counts && output.include?("reboot: Power down")
+  puts counts
+end

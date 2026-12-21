@@ -14,7 +14,7 @@ module Wardite
       attr_reader :display
 
       def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false,
-                     display: false, commands: false, timeout: 600, log: File::NULL)
+                     display: false, kwemu_jit: false, commands: false, timeout: 600, log: File::NULL)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
         @data = data
@@ -27,6 +27,7 @@ module Wardite
         @log = log
         @ready = Queue.new
         @command = [File.join(ROOT, "run"), "--runtime", runtime, guest]
+        @command << "--kwemu-jit" if kwemu_jit
         @command << "--console" if console
       end
 
