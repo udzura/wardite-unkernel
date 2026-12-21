@@ -97,6 +97,15 @@ class DisplayTest < Minitest::Test
     assert_raises(ArgumentError) { Wardite::Unkernel::Session.new(display: true, pointer: :invalid) }
   end
 
+  def test_host_cursor_requires_an_alpine_display_and_a_tablet
+    options = {host_cursor: true, display: true, commands: true}
+    session = Wardite::Unkernel::Session
+    assert_instance_of session, session.new(**options)
+    [{guest: "base"}, {display: false}, {commands: false}, {pointer: :relative}, {pointer: :both}].each do |bad|
+      assert_raises(ArgumentError) { session.new(**options.merge(bad)) }
+    end
+  end
+
   def test_only_changed_rows_reach_viewer_and_old_pixels_remain_immutable
     start
     mode = [1, 4, 6, 0x34325258]

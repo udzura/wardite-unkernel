@@ -14,7 +14,8 @@ module Wardite
       attr_reader :display
 
       def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false,
-                     display: false, pointer: :auto, kwemu_jit: false, xkb_cache: false, commands: false,
+                     display: false, pointer: :auto, host_cursor: false,
+                     kwemu_jit: false, xkb_cache: false, commands: false,
                      timeout: 600, log: File::NULL)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
@@ -23,6 +24,10 @@ module Wardite
         raise ArgumentError, "unknown pointer mode" unless %i[auto relative absolute both].include?(pointer)
         raise ArgumentError, "pointer mode requires a display" if !display && pointer != :auto
         @pointer = pointer
+        if host_cursor && !(guest == "alpine" && display && commands && %i[auto absolute].include?(pointer))
+          raise ArgumentError, "host cursor requires Alpine, display, kwtty and auto or absolute input"
+        end
+        @host_cursor = host_cursor
         @data = data
         @share = share
         @net = net
@@ -48,6 +53,12 @@ module Wardite
           stop
           @thread.value
           raise IOError, "guest failed to reach the shell with kwvsock"
+        end
+        if @host_cursor
+          script = File.read(File.join(ROOT, "guest/enable-host-cursor.sh"))
+          result = exec("/bin/sh", "-ec", script, user: "0")
+          raise IOError, "host cursor setup failed: #{result.stderr}" unless result.success?
+          warn "[host] using SDL cursor for Xorg" if @console
         end
         if @xkb_cache
           script = File.read(File.join(ROOT, "guest/enable-xkb-cache.sh"))

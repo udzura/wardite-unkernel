@@ -171,6 +171,15 @@ Tablet motion is paced independently of video at up to 60 Hz. A key,
 button, wheel or focus change flushes the latest position immediately.
 Relative motion and diagnostic `both` mode bypass this limit.
 
+For an Alpine desktop with Xorg and a tablet, try
+`./run alpine --display --data /path/to/kwdata.ext4 --xkb-cache --host-cursor`
+and then start the desktop normally. The Ruby option is `host_cursor: true`.
+SDL's native pointer moves immediately, independently of frame delivery.
+For this boot only, the host bind-mounts a wrapper inside the guest that
+starts `/usr/bin/Xorg` with `-nocursor`. The regular host arrow stays visible
+over text and resize handles. Clicks and painting still run through Xorg.
+Omit this option for guest cursor shapes, relative games or a non-Xorg UI.
+
 The controller requests at most one frame at a time. The VM reads the
 current XRGB8888 or ARGB8888 buffer, including its row stride, and queues
 kwinput keyboard, relative mouse and absolute pointer events on IRQ 5.
