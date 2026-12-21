@@ -16,7 +16,7 @@ cd wardite-unkernel
 ./run alpine --console
 ```
 
-Choose a runtime with `--runtime`. Both CRuby modes use `ruby` on your PATH and unpack Wardite 1.4.1 locally. They skip the Spinel download and build.
+Choose a runtime with `--runtime`. Both CRuby modes use `ruby` on your PATH and unpack the pinned Wardite source locally. They skip the Spinel download and build.
 
 | Runtime | Alpine shell | BusyBox shell |
 | --- | --- | --- |
@@ -51,6 +51,25 @@ Omit `--console` to send the test commands automatically and shut down the guest
 | `./build.sh` | Rebuild the native host with two compiler jobs. See `build/compile.log` for diagnostics. |
 
 `./run` downloads missing inputs and verifies their SHA-256 hashes. Dependencies, images, logs and the native executable stay in `build/`. No sibling checkout, system-wide gem installation or Node.js runtime is needed to boot.
+
+## Keep guest files
+
+```sh
+./run alpine --data build/data.ext4 --console
+```
+
+The first run creates a sparse 4 GiB ext4 disk from the kernel's
+`unkernel.datadisk` template. The Ruby device process opens it exclusively.
+Reuse the same path next time. The Alpine image stays read-only on wda.
+Linux mounts kwdata on wdb under /data and uses it for the writable overlay.
+With `base`, the disk is wda and files under /data persist.
+Use `sync` before a forced poweroff. Back up valuable images before use.
+
+Only the optional devices need a separate CRuby process. It talks to the
+host over inherited pipes, independently of the guest console. Run
+`ruby test/disk_test.rb` and `./script/test-data` to check disk operations
+and two consecutive Alpine boots. Run `--measure` without device options
+to reproduce the original workload.
 
 ## Alpine boot times
 
@@ -94,7 +113,7 @@ The standard Wardite CLI does not provide the kernel-specific imports. [The host
 
 The [reference host](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) switches tasks with JavaScript Promise Integration. Here, each task runs in a Ruby `Fiber` on the same Wardite instance. `wasm_switch_to` parks the current fiber. The host resumes an existing task or starts one at `ret_from_fork`.
 
-This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Guest changes are temporary. Networking, SMP, snapshots, graphics, audio, physical devices and the kwemu and Wardite JITs are disabled or unsupported. The host implements only the interfaces exercised by these guests.
+This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Guest changes are temporary unless you attach a data disk. Networking, SMP, snapshots, graphics, audio, physical devices and the kwemu and Wardite JITs are disabled or unsupported. The host implements only the interfaces exercised by these guests.
 
 ## Pinned inputs and license
 
@@ -102,6 +121,6 @@ Copyright 2026 Uchio Kondo.
 
 The host code is licensed under [Apache-2.0](LICENSE). The upstream projects and downloaded images retain their own licenses.
 
-- [Wardite 1.4.1](https://github.com/udzura/wardite/tree/v1.4.1) from RubyGems.
+- [Wardite 94e7f2d](https://github.com/udzura/wardite/tree/94e7f2dde0c4b030ab48be213e24b4dbdce54f52) from the unmerged Wardite PR stack through #119. It provides the host bindings, custom sections and task lifecycle used here. The original timings above used the 1.4.1 release.
 - [Spinel a64542970](https://github.com/matz/spinel/tree/a6454297079f25e7d1d4d0d094ffdd45b3d9ac0b) with Prism 1.9.0 and RBS 4.0.1.
 - [unkernel v0.3.0-261211-8c60aa6](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6) with Linux 7.3.8+ and optional Alpine 3.24.4. See [upstream third-party notices](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/THIRD-PARTY.md).

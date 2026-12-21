@@ -2,30 +2,14 @@
 # rbs_inline: enabled
 # Diagnostic host for pithings/unkernel v0.3.0-261211-8c60aa6, one CPU.
 require "wardite"
-
-# Wardite skips custom sections when instantiating. Read just the boot inputs.
-def boot_sections(path)
-  buf = StringIO.new(File.binread(path))
-  buf.pos = 8
-  boot = {}
-  until buf.eof?
-    kind = buf.getbyte
-    size = Wardite::Leb128Helper.fetch_uleb128(buf)
-    stop = buf.pos + size
-    if kind == 0
-      name = Wardite::BinaryLoader.read_name(buf)
-      if name == "unkernel.initrd" || name == "unkernel.cmdline"
-        boot[name] = buf.read(stop - buf.pos).to_s
-      end
-    end
-    buf.pos = stop
-  end
-  boot
-end
+require_relative "devices"
 
 class KernelHost
-  def initialize(initrd, alpine, console)
-    @initrd = initrd
+  # @rbs @devices: DeviceLink?
+  def initialize(alpine, console)
+    @devices = nil
+    @data_index = alpine ? 1 : 0
+    @initrd = "".b
     @offset = 0
     @disk = alpine ? File.binread("build/alpine.erofs") : "".b
     @interactive = console
@@ -47,27 +31,25 @@ class KernelHost
   end
 
   # @rbs vm: Wardite::Efflorescence::VM
-  # @rbs return: Fiber
-  def spawn_task(vm)
-    @forks += 1
-    Fiber.new do
-      vm.call_unboxed("ret_from_fork", [@prev, @target])
-      raise "ret_from_fork returned"
-    end
-  end
-
-  # @rbs vm: Wardite::Efflorescence::VM
   def run(vm)
-    parked = {}
-    current = Fiber.new do
-      vm.call_unboxed("_start", [])
-      raise "_start returned"
-    end
+    parked = {} #: Hash[Integer, Wardite::Efflorescence::Task]
+    current = vm.task("_start", [])
     loop do
       current.resume
-      parked[@prev] = current if @dead == 0
+      raise "task returned" unless current.alive?
+      if @dead == 0
+        parked[@prev] = current
+      else
+        current.discard
+      end
       saved = parked.delete(@target)
-      current = @fresh != 0 ? spawn_task(vm) : (saved || raise("missing task #{@target}"))
+      if @fresh != 0
+        saved.discard if saved
+        @forks += 1
+        current = vm.task("ret_from_fork", [@prev, @target])
+      else
+        current = saved || raise("missing task #{@target}")
+      end
     end
   end
 
@@ -182,14 +164,22 @@ class KernelHost
     0
   end
 
-  # kwblk exposes one synchronous, read-only drive to the Alpine guest.
+  # The optional kwdata disk follows the read-only distro image.
   def block_info(m, a)
+    link = @devices
+    if link && a[0].value == @data_index
+      m.write_bytes(a[1].value, [link.size, 2, 512].pack("Q<VV"))
+      return 0
+    end
     return -19 if @disk.empty? || a[0].value != 0
     m.write_bytes(a[1].value, [@disk.bytesize, 1, 512].pack("Q<VV"))
     0
   end
 
   def block_submit(m, p)
+    return -5 unless m.range?(p, 32)
+    link = @devices
+    return link.submit(m, p) if link && m.read_u32(p) == @data_index
     return -19 if @disk.empty? || m.read_u32(p) != 0
     op = m.read_u32(p + 4)
     return 0 if op == 2
@@ -211,6 +201,47 @@ class KernelHost
     0
   end
 
+  # @rbs info: Wardite::ModuleInfo
+  def imports(info)
+    @initrd = info.custom_sections.fetch("unkernel.initrd").fetch(0)
+    cmd = info.custom_sections.fetch("unkernel.cmdline").fetch(0)
+    if ENV["WARDITE_UNKERNEL_DEVICES"] == "disk"
+      @devices = DeviceLink.new(info.custom_sections.fetch("unkernel.datadisk").fetch(0))
+    end
+    host = self
+    env = Wardite::HashModule.new({})
+    env.memories[:memory] = Wardite::Memory.new(2048, 2048)
+    uk = Wardite::HashModule.new({})
+    info.function_imports.each do |mod, name, params, results|
+      next unless mod == "unkernel"
+      uk.register_function(name.to_sym, -> (_s, _a) { raise "unsupported import #{name}" })
+    end
+    uk.register_function(:wasm_switch_to, -> (_s, a) { host.switch_to(a) })
+    %w[fb serial shm usb input camera bt sound vsock].each do |key|
+      uk.register_function("wasm_driver_#{key}_init".to_sym, -> (_s, _a) { -19 })
+    end
+    uk.register_function(:wasm_driver_net_init, -> (_s, _a) { -1 })
+    uk.register_function(:wasm_driver_virtio_init, -> (_s, _a) { 0 })
+    uk.register_function(:wasm_driver_console_size, -> (_s, _a) { 0 })
+    uk.register_function(:kw_host_jit_caps, -> (_s, _a) { 0 })
+    uk.register_function(:wasm_driver_block_info, -> (s, a) { host.block_info(s.memories.fetch(0), a) })
+    uk.register_function(:wasm_driver_block_submit, -> (s, a) { host.block_submit(s.memories.fetch(0), a[0].value.to_i) })
+    uk.register_function(:wasm_driver_block_reap, -> (_s, _a) { 0 })
+
+    wasi = Wardite::WasiSnapshotPreview1.new(argv: ["vmlinux", cmd])
+    wasi.override(:fd_prestat_get, -> (s, a) { host.preopen(s.memories.fetch(0), a) })
+    wasi.override(:path_open, -> (s, a) { host.open_initrd(s.memories.fetch(0), a) })
+    wasi.override(:fd_filestat_get, -> (s, a) { host.file_stat(s.memories.fetch(0), a) })
+    wasi.override(:fd_close, -> (_s, a) { a[0].value == 4 ? 0 : 8 })
+    wasi.override(:sched_yield, -> (_s, _a) { host.yield_once })
+    wasi.override(:poll_oneoff, -> (s, a) { host.poll(s.memories.fetch(0), a) })
+    wasi.override(:fd_read, -> (s, a) { host.input(s.memories.fetch(0), a) })
+    wasi.override(:fd_write, -> (s, a) { host.output(s, a, wasi) })
+    wasi.override(:proc_exit, -> (_s, a) { host.finish(a.fetch(0).value.to_i) })
+
+    {env: env, unkernel: uk, wasi_snapshot_preview1: wasi}
+  end
+
   def finish(code)
     $stderr.puts "[host] exit=#{code} switches=#{@switches} forks=#{@forks} polls=#{@polls} yields=#{@yields} block_reads=#{@reads}"
     exit(code)
@@ -219,7 +250,7 @@ end
 
 runtime = RUBY_ENGINE
 unless RUBY_ENGINE == "spinel"
-  require "wardite/wasi"
+  require "wardite/efflorescence/wasi"
   abort "Use CRuby or Spinel" unless RUBY_ENGINE == "ruby"
   runtime = defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled? ? "yjit" : "cruby"
   if ENV["WARDITE_UNKERNEL_RUNTIME"] == "yjit" && runtime != "yjit"
@@ -228,44 +259,10 @@ unless RUBY_ENGINE == "spinel"
 end
 
 path = "build/unkernel.wasm"
-boot = boot_sections(path)
-host = KernelHost.new(boot.fetch("unkernel.initrd"), ARGV[0] == "alpine", ARGV[1] == "--console")
-env = Wardite::HashModule.new({})
-env.memories[:memory] = Wardite::Memory.new(2048, 2048)
-uk = Wardite::HashModule.new({})
-File.read("unkernel.names").split.each do |name|
-  uk.register_function(name.to_sym, -> (_s, _a) { raise "unsupported import #{name}" })
-end
-uk.register_function(:wasm_switch_to, -> (_s, a) { host.switch_to(a) })
-%w[fb serial shm usb input camera bt sound vsock].each do |key|
-  uk.register_function("wasm_driver_#{key}_init".to_sym, -> (_s, _a) { -19 })
-end
-uk.register_function(:wasm_driver_net_init, -> (_s, _a) { -1 })
-uk.register_function(:wasm_driver_virtio_init, -> (_s, _a) { 0 })
-uk.register_function(:wasm_driver_console_size, -> (_s, _a) { 0 })
-uk.register_function(:kw_host_jit_caps, -> (_s, _a) { 0 })
-uk.register_function(:wasm_driver_block_info, -> (s, a) { host.block_info(s.memories.fetch(0), a) })
-uk.register_function(:wasm_driver_block_submit, -> (s, a) { host.block_submit(s.memories.fetch(0), a[0].value.to_i) })
-uk.register_function(:wasm_driver_block_reap, -> (_s, _a) { 0 })
-
-wasi = Wardite::WasiSnapshotPreview1.new(argv: ["vmlinux", boot.fetch("unkernel.cmdline")])
-w = Wardite::HashModule.new({})
-%w[args_sizes_get args_get clock_time_get random_get].each do |key|
-  w.register_function(key.to_sym, wasi.callable(key.to_sym))
-end
-w.register_function(:fd_prestat_get, -> (s, a) { host.preopen(s.memories.fetch(0), a) })
-w.register_function(:path_open, -> (s, a) { host.open_initrd(s.memories.fetch(0), a) })
-w.register_function(:fd_filestat_get, -> (s, a) { host.file_stat(s.memories.fetch(0), a) })
-w.register_function(:fd_close, -> (_s, a) { a[0].value == 4 ? 0 : 8 })
-w.register_function(:sched_yield, -> (_s, _a) { host.yield_once })
-w.register_function(:poll_oneoff, -> (s, a) { host.poll(s.memories.fetch(0), a) })
-w.register_function(:fd_read, -> (s, a) { host.input(s.memories.fetch(0), a) })
-w.register_function(:fd_write, -> (s, a) { host.output(s, a, wasi) })
-w.register_function(:proc_exit, -> (_s, a) { host.finish(a.fetch(0).value.to_i) })
-
+host = KernelHost.new(ARGV[0] == "alpine", ARGV[1] == "--console")
 ins = File.open(path, "rb") do |file|
-  Wardite::BinaryLoader.load_from_buffer(file, enable_wasi: false,
-    import_object: {env: env, unkernel: uk, wasi_snapshot_preview1: w})
+  Wardite::BinaryLoader.load_from_buffer(file,
+    custom_sections: ["unkernel.initrd", "unkernel.cmdline", "unkernel.datadisk"], host: -> (info) { host.imports(info) })
 end
 $stderr.puts "[host] #{runtime} Wardite #{Wardite::VERSION}, kw_abi_version=#{ins.runtime.call_unboxed("kw_abi_version", [])}"
 host.run(ins.runtime)
