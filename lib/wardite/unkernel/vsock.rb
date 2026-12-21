@@ -1,0 +1,119 @@
+# frozen_string_literal: true
+
+module Wardite
+  module Unkernel
+    # Stream transport for kwvsock. Each service consumes its input before
+    # returning, so fwd_cnt can be advanced without buffering another window.
+    class Vsock
+      HEADER = "Q<Q<V3v2V3"
+      WINDOW = 256 * 1024
+      MASK = 0xffff_ffff
+      REQUEST, RESPONSE, RESET, SHUTDOWN, DATA, CREDIT, QUERY = (1..7).to_a
+
+      class Stream
+        attr_reader :local, :remote, :service
+        attr_accessor :sent, :consumed, :advertised, :pending, :connected
+
+        def initialize(local, remote, service)
+          @local, @remote, @service = local, remote, service
+          @sent = @consumed = @advertised = 0
+          @pending = +"".b
+          @connected = false
+        end
+      end
+
+      def initialize(cid, max, &send_packet)
+        raise "unsupported kwvsock configuration" unless cid == 3 && max > 44
+        @payload = [max - 44, 16_384].min
+        @send_packet = send_packet
+        @next_port = 49152
+        @streams = {}
+        @lock = Mutex.new
+        @closed = false
+      end
+
+      def connect(port, service)
+        @lock.synchronize do
+          raise IOError, "guest has exited" if @closed
+          stream = Stream.new(@next_port, port, service)
+          @next_port += 1
+          @streams[[stream.local, port]] = stream
+          emit(stream, REQUEST)
+          stream
+        end
+      end
+
+      def cancel(stream)
+        @lock.synchronize do
+          emit(stream, RESET) if @streams.delete([stream.local, stream.remote])
+        end
+      end
+
+      def close
+        @lock.synchronize do
+          @closed = true
+          @streams.each_value { |stream| stream.service.close(:exit) }
+          @streams.clear
+        end
+      end
+
+      def receive(packet)
+        raise IOError, "short vsock header" if packet.bytesize < 44
+        source, dest, remote, local, length, type, op, flags, window, forwarded = packet.unpack(HEADER)
+        return unless source == 3 && dest == 2 && type == 1 && length == packet.bytesize - 44
+
+        @lock.synchronize do
+          key = [local, remote]
+          stream = @streams[key]
+          unless stream
+            emit(Stream.new(local, remote, nil), RESET) unless op == RESET
+            return
+          end
+          case op
+          when RESET, SHUTDOWN
+            return if op == SHUTDOWN && flags.zero?
+            @streams.delete(key)
+            emit(stream, RESET) if op == SHUTDOWN
+            stream.service.close(stream.connected ? :closed : :refused)
+            return
+          when RESPONSE
+            return if stream.connected
+            stream.connected = true
+            stream.pending << stream.service.open
+          when DATA
+            raise IOError, "vsock data before connect" unless stream.connected
+            stream.pending << stream.service.feed(packet.byteslice(44..))
+            stream.consumed = (stream.consumed + length) & MASK
+          when QUERY, CREDIT
+            # Every packet carries the peer's current window.
+          else
+            emit(stream, RESET)
+            @streams.delete(key)
+            stream.service.close(:closed)
+            return
+          end
+          available = window - ((stream.sent - forwarded) & MASK)
+          while available > 0 && !stream.pending.empty?
+            chunk = stream.pending.slice!(0, [available, @payload].min)
+            emit(stream, DATA, chunk)
+            stream.sent = (stream.sent + chunk.bytesize) & MASK
+            available -= chunk.bytesize
+          end
+          # Every response piggybacks the consumed count. A separate IRQ
+          # for each small read can delay kwtty while it drains the pipes.
+          unreported = (stream.consumed - stream.advertised) & MASK
+          threshold = [WINDOW, window.zero? ? WINDOW : window].min / 2
+          emit(stream, CREDIT) if op == QUERY || unreported > threshold
+        end
+      end
+
+      private
+
+      def emit(stream, op, bytes = "".b)
+        stream.advertised = stream.consumed
+        header = [2, 3, stream.local, stream.remote, bytes.bytesize, 1, op, 0, WINDOW, stream.consumed]
+        @send_packet.call(header.pack(HEADER) + bytes)
+      end
+    end
+  end
+end

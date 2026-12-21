@@ -71,6 +71,42 @@ host over inherited pipes, independently of the guest console. Run
 and two consecutive Alpine boots. Run `--measure` without device options
 to reproduce the original workload.
 
+## Execute commands over vsock
+
+```sh
+./run alpine --exec uname -srm
+./run base --exec sh -c 'echo hello; echo warning >&2; exit 7'
+```
+
+Put `--exec` last, followed by the program and its arguments. The CLI
+returns the program's output and status. The guest console is separate.
+The Ruby API can reuse one guest for multiple commands. Boot waits for
+the bundled shell's first cursor position request before starting commands.
+This avoids competing with login while kwtty drains the last bytes of
+a command. The guest still limits this drain to 50 ms without progress
+after exit. Command output and status come from kwtty over vsock.
+
+```ruby
+# ruby -Ilib example.rb
+require "wardite/unkernel"
+
+Wardite::Unkernel.boot(guest: "alpine") do |linux|
+  p linux.exec("uname", "-srm").stdout
+  result = linux.exec("cat", stdin: "hello\n")
+  p [result.stdout, result.stderr, result.exitstatus, result.termsig]
+end
+```
+
+Use CRuby 4.0 for the controller. `runtime: "spinel"` selects the default VM.
+Pass `data:` for persistence or `log:` with a filename to capture the console.
+Alpine commands run as user and the base guest runs as root. Pass `user: "0"`
+to `exec` to run as guest root. Arguments are literal. Input and output are
+buffered in memory. The timeout is 600 seconds by default.
+The block calls `shutdown` (sync and poweroff) on exit. Without a block,
+call it yourself. The transport uses AF_VSOCK streams, credit flow control
+and kwtty port 1022 in pipes mode. Run `./script/test-exec` for a binary
+round trip larger than one credit window.
+
 ## Alpine boot times
 
 On this machine, Alpine Linux 3.24.4 took **25.0× as long** to reach the shell on CRuby as on Spinel. Enabling YJIT cut the CRuby time by **35%**. Each row is [one successful run](docs/results/alpine-timings.jsonl) in a fresh process. All times are in seconds.

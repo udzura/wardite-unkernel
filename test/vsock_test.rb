@@ -1,0 +1,66 @@
+# frozen_string_literal: true
+
+require "minitest/autorun"
+require_relative "../lib/wardite/unkernel"
+
+class VsockTest < Minitest::Test
+  include Wardite::Unkernel
+
+  def setup
+    @sent = []
+    @host = Vsock.new(3, 256) { |packet| @sent << packet }
+    @tty = Tty.new(["echo", "a b"], "abc", "")
+    @stream = @host.connect(Tty::PORT, @tty)
+  end
+
+  def deliver(op, data = "".b, window: 512, ack: 0)
+    header = [3, 2, Tty::PORT, @stream.local, data.bytesize, 1, op, 0, window, ack]
+    @host.receive(header.pack(Vsock::HEADER) + data)
+  end
+
+  def test_wait_for_credit_before_sending_more
+    assert_equal Vsock::REQUEST, @sent.shift.unpack(Vsock::HEADER)[6]
+    deliver(Vsock::RESPONSE, window: 3)
+    assert_equal 3, @sent.last.bytesize - 44
+    deliver(Vsock::CREDIT, window: 3)
+    assert_equal 1, @sent.length
+    deliver(Vsock::CREDIT, ack: 3)
+    assert_equal @tty.open, @sent.map { |p| p.byteslice(44..) }.join
+  end
+
+  def test_stdin_waits_for_opened_and_uses_4k_frames
+    tty = Tty.new(["cat"], "x" * 8193, "")
+    assert_equal tty.open.bytesize, tty.open.unpack1("@2v") + 4
+    opened = [1, 1, 14, 1, 5, 100, -1].pack("CCvvV3")
+    assert_empty tty.feed(opened.byteslice(0, 7))
+    data = tty.feed(opened.byteslice(7..))
+    [4096, 4096, 1].each do |n|
+      assert_equal [2, 1, n], data.slice!(0, 4).unpack("CCv")
+      assert_equal "x" * n, data.slice!(0, n)
+    end
+    assert_equal [7, 1, 0], data.unpack("CCv")
+    assert_raises(IOError) { tty.feed(opened) }
+  end
+
+  def test_segmented_frames_channels_and_signal
+    deliver(Vsock::RESPONSE)
+    frames = [[2, "out"], [8, "err"], [4, [1, 15, 0].pack("C3")]]
+    bytes = frames.map { |type, str| [type, 1, str.bytesize].pack("CCv") + str }.join
+    bytes.each_byte { |b| deliver(Vsock::DATA, b.chr) }
+    r = @tty.events.pop(true)
+    assert_equal ["out", "err", nil, 15], r.to_a
+    refute r.success?
+    refute_equal Vsock::CREDIT, @sent.last.unpack(Vsock::HEADER)[6]
+    deliver(Vsock::QUERY)
+    assert_equal bytes.bytesize, @sent.last.unpack(Vsock::HEADER).last
+  end
+
+  def test_refusal_before_connect
+    deliver(Vsock::RESET)
+    assert_equal :refused, @tty.events.pop(true)
+  end
+
+  def test_reject_nul
+    assert_raises(ArgumentError) { Tty.new(["a\0b"], "", "") }
+  end
+end

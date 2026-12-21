@@ -12,7 +12,8 @@ class KernelHost
     @initrd = "".b
     @offset = 0
     @disk = alpine ? File.binread("build/alpine.erofs") : "".b
-    @interactive = console
+    @commands = ENV["WARDITE_UNKERNEL_EXEC"] == "1"
+    @interactive = console || @commands
     @stdin_closed = false
     @prev = @target = @fresh = @dead = 0
     @switches = @forks = @reads = @polls = @yields = 0
@@ -103,6 +104,10 @@ class KernelHost
       @output += m.read_bytes(m.read_u32(pos), m.read_u32(pos + 4))
       if @output.include?("\e[6n")
         @ready = true
+        # kwvsock registers much earlier. Running commands alongside the
+        # login shell can exhaust kwtty's 50 ms post-exit drain interval.
+        link = @devices
+        link.send_frame("R", "".b) if link && @commands
         unless @interactive
           @pending = if @disk.empty?
             "uname -srm\necho SPINEL-PROBE-OK\npoweroff -f\n".b
@@ -184,7 +189,7 @@ class KernelHost
   # The optional kwdata disk follows the read-only distro image.
   def block_info(m, a)
     link = @devices
-    if link && a[0].value == @data_index
+    if link && link.size > 0 && a[0].value == @data_index
       m.write_bytes(a[1].value, [link.size, 2, 512].pack("Q<VV"))
       return 0
     end
@@ -196,7 +201,7 @@ class KernelHost
   def block_submit(m, p)
     return -5 unless m.range?(p, 32)
     link = @devices
-    return link.submit(m, p) if link && m.read_u32(p) == @data_index
+    return link.submit(m, p) if link && link.size > 0 && m.read_u32(p) == @data_index
     return -19 if @disk.empty? || m.read_u32(p) != 0
     op = m.read_u32(p + 4)
     return 0 if op == 2
@@ -222,7 +227,8 @@ class KernelHost
   def imports(info)
     @initrd = info.custom_sections.fetch("unkernel.initrd").fetch(0)
     cmd = info.custom_sections.fetch("unkernel.cmdline").fetch(0)
-    if ENV["WARDITE_UNKERNEL_DEVICES"] == "disk"
+    features = ENV["WARDITE_UNKERNEL_DEVICES"].to_s.split(",")
+    unless features.empty?
       @devices = DeviceLink.new(info.custom_sections.fetch("unkernel.datadisk").fetch(0))
     end
     host = self
@@ -245,6 +251,23 @@ class KernelHost
     uk.register_function(:wasm_driver_block_submit, -> (s, a) { host.block_submit(s.memories.fetch(0), a[0].value.to_i) })
     link = @devices
     uk.register_function(:wasm_driver_block_reap, -> (_s, _a) { link ? link.reap : 0 })
+
+    if link && features.include?("vsock")
+      uk.register_function(:wasm_driver_vsock_init, -> (_s, a) {
+        link.send_frame("S", [a[0].value.to_i, a[1].value.to_i].pack("V2"))
+        0
+      })
+      uk.register_function(:wasm_driver_vsock_send, -> (s, a) {
+        m = s.memories.fetch(0)
+        link.send_frame("V", m.read_bytes(a[0].value.to_i, 44) + m.read_bytes(a[1].value.to_i, a[2].value.to_i))
+        0
+      })
+      uk.register_function(:wasm_driver_vsock_rx_len, -> (_s, _a) { link.vsock_length })
+      uk.register_function(:wasm_driver_vsock_recv, -> (s, a) {
+        link.vsock_receive(s.memories.fetch(0), a[0].value.to_i, a[1].value.to_i)
+      })
+      uk.register_function(:wasm_driver_vsock_keep, -> (_s, _a) { 0 })
+    end
 
     wasi = Wardite::WasiSnapshotPreview1.new(argv: ["vmlinux", cmd])
     wasi.override(:fd_prestat_get, -> (s, a) { host.preopen(s.memories.fetch(0), a) })

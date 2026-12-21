@@ -1,19 +1,81 @@
 # frozen_string_literal: true
 
+require "timeout"
 require "io/nonblock"
 require_relative "disk"
+require_relative "tty"
+require_relative "vsock"
 
 module Wardite
   module Unkernel
     class Session
       ROOT = File.expand_path("../../..", __dir__)
 
-      def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil)
+      def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, commands: false, timeout: 600, log: File::NULL)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
         @data = data
+        @commands = commands
+        @timeout = timeout
+        @log = log
+        @ready = Queue.new
         @command = [File.join(ROOT, "run"), "--runtime", runtime, guest]
         @command << "--console" if console
+      end
+
+      def start
+        @thread = Thread.new { run }
+        unless @ready.pop(timeout: @timeout)
+          stop
+          @thread.value
+          raise IOError, "guest failed to reach the shell with kwvsock"
+        end
+        self
+      end
+
+      def exec(*argv, stdin: "", user: "", timeout: @timeout)
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+        loop do
+          tty = Tty.new(argv, stdin, user)
+          stream = @vsock.connect(Tty::PORT, tty)
+          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          event = tty.events.pop(timeout: [remaining, 0].max)
+          case event
+          when Result then return event
+          when Exception then raise event
+          when :refused
+            # kwvsock registers before init starts the kwtty listener.
+            if remaining > 0
+              sleep 0.1
+              next
+            end
+          when :closed, :exit then raise EOFError, "kwtty disconnected"
+          end
+          @vsock.cancel(stream)
+          raise Timeout::Error, "guest command timed out"
+        end
+      end
+
+      def shutdown
+        return unless @thread
+        if @thread.alive?
+          begin
+            exec("/bin/sh", "-c", "sync; poweroff -f", user: "0", timeout: 60)
+          rescue EOFError
+            # Poweroff closes the stream before kwtty can send EXIT.
+          end
+        end
+        raise Timeout::Error, "guest shutdown timed out" unless @thread.join(30)
+        raise IOError, "guest exited with an error" unless @thread.value == 0
+      ensure
+        stop
+        @thread = nil
+      end
+
+      def stop
+        return unless @thread&.alive?
+        @thread.kill
+        @thread.join
       end
 
       def run
@@ -23,8 +85,13 @@ module Wardite
         # otherwise stop at the pipe capacity and leave a partial frame.
         send_io.nonblock = false
         recv_io.nonblock = false
-        env = { "WARDITE_UNKERNEL_DEVICES" => "disk" }
-        pid = Process.spawn(env, *@command, 3 => recv_io, 4 => send_io)
+        features = []
+        features << "disk" if @data
+        features << "vsock" if @commands
+        env = { "WARDITE_UNKERNEL_DEVICES" => features.join(","),
+                "WARDITE_UNKERNEL_EXEC" => @commands ? "1" : nil }
+        io = @commands ? { in: File::NULL, out: @log, err: [:child, :out] } : {}
+        pid = Process.spawn(env, *@command, 3 => recv_io, 4 => send_io, **io)
         recv_io.close
         send_io.close
         # A reader and a writer keep large simultaneous reads and writes
@@ -48,6 +115,8 @@ module Wardite
         pid = nil
         status.exitstatus || 128 + status.termsig
       ensure
+        @ready.close
+        @vsock&.close
         @replies&.close
         if pid
           begin
@@ -69,8 +138,15 @@ module Wardite
       def handle(tag, body)
         case tag
         when "I"
-          @disk = Disk.new(@data, body)
-          @out.write([@disk.size].pack("Q<"))
+          @disk = Disk.new(@data, body) if @data
+          @out.write([@disk ? @disk.size : 0].pack("Q<"))
+        when "S"
+          @vsock = Vsock.new(*body.unpack("V2")) { |packet| deliver("V", packet) }
+        when "R"
+          raise IOError, "kwvsock unavailable" unless @vsock
+          @ready << true
+        when "V"
+          @vsock.receive(body)
         when "B"
           begin
             result = "\x00".b + @disk.request(body.byteslice(4..))

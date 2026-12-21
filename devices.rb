@@ -14,6 +14,7 @@ class DeviceLink
     @done = []
     @irq = 0
     @buffer = "".b
+    @vsock = [] #: Array[String]
   end
 
   def initialize(template)
@@ -68,6 +69,18 @@ class DeviceLink
     1
   end
 
+  def vsock_length
+    @vsock.empty? ? 0 : @vsock.fetch(0).bytesize
+  end
+
+  # @rbs m: Wardite::Memory
+  def vsock_receive(m, addr, max)
+    packet = @vsock.shift
+    return 0 unless packet
+    m.write_bytes(addr, packet.byteslice(0, max).to_s) if addr != 0
+    packet.bytesize
+  end
+
   def reap
     @done.shift || 0
   end
@@ -113,6 +126,9 @@ class DeviceLink
       body = @buffer.byteslice(5, length).to_s
       @buffer = @buffer.byteslice(5 + length, @buffer.bytesize).to_s
       case tag
+      when 86 # V
+        @vsock << body
+        raise_irq(m, 6)
       when 66 # B
         complete(m, body)
       else
