@@ -28,8 +28,13 @@ module Wardite
         @send_packet = send_packet
         @next_port = 49152
         @streams = {}
+        @listeners = {}
         @lock = Mutex.new
         @closed = false
+      end
+
+      def listen(port, &factory)
+        @lock.synchronize { @listeners[port] = factory }
       end
 
       def connect(port, service)
@@ -65,6 +70,12 @@ module Wardite
         @lock.synchronize do
           key = [local, remote]
           stream = @streams[key]
+          if !stream && op == REQUEST && @listeners[local] && @streams.size < 64
+            @streams[key] = stream = Stream.new(local, remote, @listeners.fetch(local).call)
+            stream.connected = true
+            emit(stream, RESPONSE)
+            return
+          end
           unless stream
             emit(Stream.new(local, remote, nil), RESET) unless op == RESET
             return

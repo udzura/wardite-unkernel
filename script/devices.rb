@@ -8,9 +8,10 @@ if (i = ARGV.index("--exec"))
   command = ARGV.slice!(i..).drop(1)
 end
 parser = OptionParser.new do |o|
-  o.banner = "usage: ./run [--runtime NAME] [base|alpine] [--data FILE] [--console | --exec COMMAND ARG...]"
+  o.banner = "usage: ./run [--runtime NAME] [base|alpine] [--data FILE] [--share DIR] [--console | --exec COMMAND ARG...]"
   o.on("--runtime NAME", %w[spinel cruby yjit]) { |s| options[:runtime] = s }
   o.on("--data FILE") { |s| options[:data] = s }
+  o.on("--share DIR") { |s| options[:share] = s }
   o.on("--console") { options[:console] = true }
 end
 begin
@@ -22,6 +23,10 @@ begin
     STDOUT.write(result.stdout)
     STDERR.write(result.stderr)
     exit(result.exitstatus || 128 + result.termsig)
+  end
+  if options[:share]
+    options[:console] = true
+    exit Wardite::Unkernel.boot(**options) { |linux| linux.wait }
   end
   exit Wardite::Unkernel::Session.new(**options).run
 rescue OptionParser::ParseError, ArgumentError => e

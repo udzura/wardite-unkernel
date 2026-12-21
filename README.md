@@ -107,6 +107,25 @@ call it yourself. The transport uses AF_VSOCK streams, credit flow control
 and kwtty port 1022 in pipes mode. Run `./script/test-exec` for a binary
 round trip larger than one credit window.
 
+## Share one directory read-only
+
+```sh
+./run alpine --share ./docs --exec ls /mnt/host
+./run alpine --share ./docs --console
+```
+
+`share: "/absolute/path"` is also available in the Ruby API. The controller
+runs `kwbox 9p host /mnt/host ro` as guest root over kwtty and serves
+9P2000.L on vsock port 564. In console mode wait for the mount message.
+The guest can read all ordinary files in this directory that the controller
+can open. Share only a directory intended for the guest. The server walks
+one name at a time with `openat` and `O_NOFOLLOW`, omits symbolic links
+and special files, and rejects mutating requests. Guest caches can delay
+the visibility of host edits.
+
+This option uses CRuby's Fiddle and `Dir.for_fd`. Run `./script/test-share`
+to check a multi-packet read, live host additions and denied writes.
+
 ## Alpine boot times
 
 On this machine, Alpine Linux 3.24.4 took **25.0× as long** to reach the shell on CRuby as on Spinel. Enabling YJIT cut the CRuby time by **35%**. Each row is [one successful run](docs/results/alpine-timings.jsonl) in a fresh process. All times are in seconds.
