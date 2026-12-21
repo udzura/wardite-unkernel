@@ -7,16 +7,17 @@ module Wardite
     class Display
       attr_reader :mask, :mode, :pixels
 
-      def initialize(&deliver)
+      def initialize(pointer: :auto, &deliver)
         @deliver = deliver
-        @mask = 0
+        @pointer = pointer
+        @mask = @targets = 0
         @down = {}
         @lock = Mutex.new
         @changed = ConditionVariable.new
         @waiting = false
         @last_request = @active_until = 0.0
         @ready = Queue.new
-        @viewer = Helper.new("kwdisplay", "sdl2") { |event| input(event) }
+        @viewer = open_viewer
         unless @ready.pop(timeout: 10)
           @viewer.close
           raise IOError, "SDL display did not start"
@@ -53,7 +54,15 @@ module Wardite
       def mask=(mask)
         @lock.synchronize do
           @mask = mask
-          release(mask)
+          # Xorg can open both kwinput devices for a single pointer.
+          # Keep the raw reader mask available to API users.
+          @targets = case @pointer
+                     when :relative then mask & 3
+                     when :absolute then mask & 5
+                     when :both then mask
+                     else mask & 4 == 0 ? mask : mask & 5
+                     end
+          release(@targets)
         end
       end
 
@@ -64,6 +73,10 @@ module Wardite
       end
 
       private
+
+      def open_viewer
+        Helper.new("kwdisplay", "sdl2") { |event| input(event) }
+      end
 
       # Start the next interval when requesting a frame. A slow reply can
       # be followed immediately by a new request without queuing duplicates.
@@ -98,7 +111,7 @@ module Wardite
         pair = [dev, code]
         return false if @down.key?(pair) == down
         if down
-          return false if (@mask & (1 << dev)).zero?
+          return false if (@targets & (1 << dev)).zero?
           @down[pair] = true
         else
           @down.delete(pair)
@@ -127,10 +140,10 @@ module Wardite
             button(1, a, b != 0)
             button(2, a, b != 0)
           when 3
-            emit(1, [[2, 0, dx], [2, 1, dy]]) if (@mask & 2) != 0
-            emit(2, [[3, 0, a], [3, 1, b]]) if (@mask & 4) != 0
+            emit(1, [[2, 0, dx], [2, 1, dy]]) if (@targets & 2) != 0
+            emit(2, [[3, 0, a], [3, 1, b]]) if (@targets & 4) != 0
           when 4
-            [1, 2].each { |dev| emit(dev, [[2, 8, a]]) if (@mask & (1 << dev)) != 0 }
+            [1, 2].each { |dev| emit(dev, [[2, 8, a]]) if (@targets & (1 << dev)) != 0 }
           when 5 then release(0)
           end
         end

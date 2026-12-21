@@ -14,12 +14,15 @@ module Wardite
       attr_reader :display
 
       def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false,
-                     display: false, kwemu_jit: false, xkb_cache: false, commands: false,
+                     display: false, pointer: :auto, kwemu_jit: false, xkb_cache: false, commands: false,
                      timeout: 600, log: File::NULL)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
         raise ArgumentError, "XKB cache requires Alpine" if xkb_cache && guest != "alpine"
         @xkb_cache = xkb_cache
+        raise ArgumentError, "unknown pointer mode" unless %i[auto relative absolute both].include?(pointer)
+        raise ArgumentError, "pointer mode requires a display" if !display && pointer != :auto
+        @pointer = pointer
         @data = data
         @share = share
         @net = net
@@ -190,7 +193,7 @@ module Wardite
           @disk = Disk.new(@data, body) if @data
           if @show_display
             require_relative "display"
-            @display = Display.new { |type, bytes| deliver(type, bytes) }
+            @display = Display.new(pointer: @pointer) { |type, bytes| deliver(type, bytes) }
           end
           @out.write([@disk ? @disk.size : 0].pack("Q<"))
         when "A" then @display.attach(body)
