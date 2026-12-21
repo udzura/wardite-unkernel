@@ -80,6 +80,25 @@ class LinkTest < Minitest::Test
     assert_equal 2, @link.input_read(@mem, 512, 4)
   end
 
+  def test_task_switch_polls_input_but_does_not_send_video
+    key = [0, 1, 30, 0, 1].pack("v4l<")
+    @mem.write_bytes(256, [4].pack("V"))
+    @responses.write(["P", 0, "K", key.size].pack("aVaV") + key)
+    @link.scheduling_point(@mem)
+    assert_equal 4, @mem.read_u32(256)
+    @link.framebuffer(@mem, 1024, 2, 1, 8, 0x34325258)
+    @requests.read(21)
+    @link.scheduling_point(@mem)
+    assert_equal 36, @mem.read_u32(256)
+    assert_equal 1, @link.input_read(@mem, 512, 1)
+    assert_equal key, @mem.read_bytes(512, 12)
+    @link.scheduling_point(@mem)
+    assert @link.frame_pending
+    assert_nil IO.select([@requests], nil, nil, 0)
+    assert @link.pump(@mem)
+    assert_equal ["F", 8], @requests.read(13).unpack("aV")
+  end
+
   def test_deferred_frame_needs_no_other_device_traffic
     @responses.write(["K", 12, 0, 1, 30, 0, 1, "P", 0].pack("aVv4l<aV"))
     assert @link.pump(@mem)

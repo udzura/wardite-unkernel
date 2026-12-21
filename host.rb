@@ -243,7 +243,12 @@ class KernelHost
       next unless mod == "unkernel"
       uk.register_function(name.to_sym, -> (_s, _a) { raise "unsupported import #{name}" })
     end
-    uk.register_function(:wasm_switch_to, -> (_s, a) { host.switch_to(a) })
+    link = @devices
+    display = features.include?("display")
+    uk.register_function(:wasm_switch_to, -> (s, a) {
+      link.scheduling_point(s.memories.fetch(0)) if link && display
+      host.switch_to(a)
+    })
     %w[fb serial shm usb input camera bt sound vsock].each do |key|
       uk.register_function("wasm_driver_#{key}_init".to_sym, -> (_s, _a) { -19 })
     end
@@ -258,10 +263,9 @@ class KernelHost
     uk.register_function(:kw_host_jit_free, -> (_s, a) { jit.free(a[0].value.to_i) })
     uk.register_function(:wasm_driver_block_info, -> (s, a) { host.block_info(s.memories.fetch(0), a) })
     uk.register_function(:wasm_driver_block_submit, -> (s, a) { host.block_submit(s.memories.fetch(0), a[0].value.to_i) })
-    link = @devices
     uk.register_function(:wasm_driver_block_reap, -> (_s, _a) { link ? link.reap : 0 })
 
-    if link && features.include?("display")
+    if link && display
       uk.register_function(:wasm_driver_fb_init, -> (_s, _a) { 0 })
       uk.register_function(:wasm_driver_fb_mode, -> (_s, _a) { (640 << 16) | 480 })
       uk.register_function(:wasm_driver_fb_attach, -> (s, a) {
@@ -323,7 +327,10 @@ class KernelHost
         wasi.clock_time_get(s, a)
       })
     end
-    wasi.override(:sched_yield, -> (_s, _a) { host.yield_once })
+    wasi.override(:sched_yield, -> (s, _a) {
+      link.scheduling_point(s.memories.fetch(0)) if link && display
+      host.yield_once
+    })
     wasi.override(:poll_oneoff, -> (s, a) { host.poll(s.memories.fetch(0), a) })
     wasi.override(:fd_read, -> (s, a) { host.input(s.memories.fetch(0), a) })
     wasi.override(:fd_write, -> (s, a) { host.output(s, a, wasi) })

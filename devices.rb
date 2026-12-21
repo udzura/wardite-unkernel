@@ -156,11 +156,12 @@ class DeviceLink
   # Read at most one pipe chunk at a time. An incomplete frame must not
   # block the VM or turn into a timer expiration.
   # @rbs m: Wardite::Memory
-  def pump(m)
+  # @rbs video: bool
+  def pump(m, video = true)
     deferred = @frame_pending
     if IO.select([@reader], nil, nil, 0.0)
       @buffer << @reader.readpartial(65536)
-    elsif !deferred
+    elsif !deferred || !video
       return false
     end
     delivered = false
@@ -198,7 +199,7 @@ class DeviceLink
     end
     # Let the kernel handle a new input IRQ before copying a full screen.
     # Defer at most once so a stream of pointer events cannot starve video.
-    if @frame_pending && (deferred || !input_ready)
+    if video && @frame_pending && (deferred || !input_ready)
       @frame_pending = false
       pixels = @pixels == 0 ? "".b : m.read_bytes(@pixels, @pixel_size)
       @writer.write("F" + [pixels.bytesize].pack("V"))
@@ -207,5 +208,13 @@ class DeviceLink
       delivered = true
     end
     delivered
+  end
+
+  # A scheduling boundary can pick up input between two clock reads.
+  # Leave any frame request pending for the clock or idle poll. In
+  # particular, do not copy pixels on the path to a task switch.
+  # @rbs m: Wardite::Memory
+  def scheduling_point(m)
+    pump(m, false) if @pixels != 0
   end
 end
