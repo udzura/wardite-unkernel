@@ -162,6 +162,12 @@ the terminal. During the test, focus the window and press keys or move
 the mouse. The command prints the events on exit. Close the guest with
 poweroff in console mode. Closing the viewer alone leaves the guest running.
 
+The default `--pointer auto` sends motion, buttons and wheel to the tablet
+when it is open, falling back to the relative mouse. Xorg can open both.
+Use `--pointer relative` for games, `--pointer absolute` for tablet-only
+input or `--pointer both` to inspect both devices in glimmer. The Ruby
+option is `pointer: :auto`. The display mask still reports every open device.
+
 The controller requests at most one frame at a time. The VM reads the
 current XRGB8888 or ARGB8888 buffer, including its row stride, and queues
 kwinput keyboard, relative mouse and absolute pointer events on IRQ 5.
