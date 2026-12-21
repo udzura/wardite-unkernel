@@ -8,11 +8,12 @@ if (i = ARGV.index("--exec"))
   command = ARGV.slice!(i..).drop(1)
 end
 parser = OptionParser.new do |o|
-  o.banner = "usage: ./run [--runtime NAME] [base|alpine] [--data FILE] [--share DIR] [--net] [--console | --exec COMMAND ARG...]"
+  o.banner = "usage: ./run [--runtime NAME] [base|alpine] [--data FILE] [--share DIR] [--net] [--display] [--console | --exec COMMAND ARG...]"
   o.on("--runtime NAME", %w[spinel cruby yjit]) { |s| options[:runtime] = s }
   o.on("--data FILE") { |s| options[:data] = s }
   o.on("--share DIR") { |s| options[:share] = s }
   o.on("--net") { options[:net] = true }
+  o.on("--display") { options[:display] = true }
   o.on("--console") { options[:console] = true }
 end
 begin

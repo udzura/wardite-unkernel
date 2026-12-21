@@ -1,0 +1,25 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+ENV["SDL_VIDEODRIVER"] = "dummy"
+require_relative "../lib/wardite/unkernel"
+
+Wardite::Unkernel.boot(display: true) do |linux|
+  display = linux.display
+  job = Thread.new { linux.exec("glimmer", "--test", "4", "--no-sound", user: "0", timeout: 120) }
+  until !job.alive? || ((display.mask & 1) != 0 && display.pixels)
+    sleep 0.02
+  end
+  pixels = display.pixels
+  raise "no framebuffer: #{job.value}" unless pixels
+  width, height, stride = display.mode
+  raise "bad mode" unless [width, height] == [640, 480]
+  red = pixels.unpack1("@#{stride + 4}V")
+  green = pixels.unpack1("@#{stride + (width - 2) * 4}V")
+  raise "bad pixels" unless red == 0xff0000 && green == 0x00ff00
+  raise "key not delivered" unless display.key(30, true) && display.key(30, false)
+  r = job.value
+  raise "display test failed: #{r}" unless r.success? && r.stdout.include?("mmap ok") &&
+    r.stdout.include?("EV_KEY 30 1") && r.stdout.include?("EV_KEY 30 0")
+  puts "kwfb #{width}x#{height}, mmap and kwinput key down/up OK"
+end

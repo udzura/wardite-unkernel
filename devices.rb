@@ -16,6 +16,8 @@ class DeviceLink
     @buffer = "".b
     @vsock = [] #: Array[String]
     @network = [] #: Array[String]
+    @pixels = @pixel_size = 0
+    @input = "".b
   end
 
   def initialize(template)
@@ -68,6 +70,32 @@ class DeviceLink
     @pending[p] = op == 0 ? addresses + lengths : []
     send_frame("B", data)
     1
+  end
+
+  # @rbs m: Wardite::Memory
+  def framebuffer(m, addr, width, height, stride, format)
+    @pixels = @pixel_size = 0
+    if addr != 0 && width > 0 && height > 0 && stride >= width * 4 &&
+        stride * height <= 4194304 && m.range?(addr, stride * height) &&
+        (format == 0x34325258 || format == 0x34325241)
+      @pixels = addr
+      @pixel_size = stride * height
+      send_frame("A", [width, height, stride, format].pack("V4"))
+    else
+      send_frame("A", "".b)
+    end
+    0
+  end
+
+  # @rbs m: Wardite::Memory
+  def input_read(m, addr, max)
+    count = @input.bytesize / 12
+    count = max if max < count
+    if count > 0
+      m.write_bytes(addr, @input.byteslice(0, count * 12).to_s)
+      @input = @input.byteslice(count * 12, @input.bytesize).to_s
+    end
+    count
   end
 
   def net_length
@@ -139,6 +167,13 @@ class DeviceLink
       body = @buffer.byteslice(5, length).to_s
       @buffer = @buffer.byteslice(5 + length, @buffer.bytesize).to_s
       case tag
+      when 80 # P, one outstanding request for the current framebuffer
+        send_frame("F", @pixels == 0 ? "".b : m.read_bytes(@pixels, @pixel_size))
+      when 75 # K, packed kwinput events
+        if body.bytesize % 12 == 0 && @input.bytesize + body.bytesize <= 4096 * 12
+          @input << body
+          raise_irq(m, 5)
+        end
       when 78 # N
         if @network.size < 256
           @network << body
