@@ -5,6 +5,7 @@ require_relative "helper"
 module Wardite
   module Unkernel
     class Display
+      ACTIVE_INTERVAL = 1.0 / 60
       attr_reader :mask, :mode, :pixels
 
       def initialize(pointer: :auto, &deliver)
@@ -16,6 +17,8 @@ module Wardite
         @changed = ConditionVariable.new
         @waiting = false
         @last_request = @active_until = 0.0
+        @next_motion = 0.0
+        @motion = nil
         @ready = Queue.new
         @viewer = open_viewer
         unless @ready.pop(timeout: 10)
@@ -27,6 +30,8 @@ module Wardite
 
       def attach(body)
         @lock.synchronize do
+          @motion = nil
+          @next_motion = 0.0
           @mode = body.empty? ? nil : body.unpack("V4")
           @pixels = nil
           @changed.signal
@@ -62,6 +67,10 @@ module Wardite
                      when :both then mask
                      else mask & 4 == 0 ? mask : mask & 5
                      end
+          if (@targets & 4).zero?
+            @motion = nil
+            @next_motion = 0.0
+          end
           release(@targets)
         end
       end
@@ -69,7 +78,10 @@ module Wardite
       # Linux evdev key code, e.g. 30 for A. Return false when no reader
       # has the keyboard open, or when the state didn't change.
       def key(code, down)
-        @lock.synchronize { button(0, code, down) }
+        @lock.synchronize do
+          flush_motion
+          button(0, code, down)
+        end
       end
 
       private
@@ -78,25 +90,39 @@ module Wardite
         Helper.new("kwdisplay", "sdl2") { |event| input(event) }
       end
 
+      def now
+        Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      end
+
+      # Motion has its own deadline. Even a blocked frame must not hold
+      # back the final position, or a click that depends on that position.
+      def flush_motion
+        return unless @motion
+        emit(2, @motion)
+        @motion = nil
+        @next_motion = now + ACTIVE_INTERVAL
+      end
+
       # Start the next interval when requesting a frame. A slow reply can
       # be followed immediately by a new request without queuing duplicates.
       def refresh
         @lock.synchronize do
           loop do
-            unless @mode && !@waiting
-              @changed.wait(@lock)
-              next
+            time = now
+            flush_motion if @motion && time >= @next_motion
+            delay = @motion && @next_motion - time
+            if @mode && !@waiting
+              interval = time < @active_until ? ACTIVE_INTERVAL : 1.0 / 30
+              frame_delay = @last_request + interval - time
+              if frame_delay <= 0
+                @waiting = true
+                @last_request = time
+                @deliver.call("P", "".b)
+                next
+              end
+              delay = frame_delay if !delay || frame_delay < delay
             end
-            now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            interval = now < @active_until ? 1.0 / 60 : 1.0 / 30
-            delay = @last_request + interval - now
-            if delay > 0
-              @changed.wait(@lock, delay)
-            else
-              @waiting = true
-              @last_request = now
-              @deliver.call("P", "".b)
-            end
+            @changed.wait(@lock, delay)
           end
         end
       end
@@ -126,13 +152,14 @@ module Wardite
           bytes << [dev, type, code, 0, value].pack("v4l<")
         end
         @deliver.call("K", bytes)
-        @active_until = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.25
+        @active_until = now + 0.25
         @changed.signal
       end
 
       def input(event)
         kind, a, b, dx, dy = event.unpack("Cl<4")
         @lock.synchronize do
+          flush_motion unless kind == 3
           case kind
           when 0 then @ready << true
           when 1 then button(0, a, b != 0)
@@ -141,7 +168,14 @@ module Wardite
             button(2, a, b != 0)
           when 3
             emit(1, [[2, 0, dx], [2, 1, dy]]) if (@targets & 2) != 0
-            emit(2, [[3, 0, a], [3, 1, b]]) if (@targets & 4) != 0
+            if (@targets & 4) != 0
+              @motion = [[3, 0, a], [3, 1, b]]
+              if @pointer == :both || now >= @next_motion
+                flush_motion
+              else
+                @changed.signal
+              end
+            end
           when 4
             [1, 2].each { |dev| emit(dev, [[2, 8, a]]) if (@targets & (1 << dev)) != 0 }
           when 5 then release(0)
