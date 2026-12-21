@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+. ./script/fetch.sh
+fetch_guest build base
+root=$PWD
+work=$(mktemp -d "$root/build/consumer.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+mkdir bin
+cat >spin.toml <<'TOML'
+[package]
+name = "embed"
+[dependencies]
+wardite-unkernel = { path = "../.." }
+TOML
+cat >bin/embed.rb <<'RUBY'
+require "wardite-unkernel"
+
+2.times do
+  host = Wardite::Unkernel::Host.new(console: false, input: "echo EMBEDDED\npoweroff -f\n")
+  raise "guest failed" unless host.boot(ARGV.fetch(0)) == 0
+  puts "back in the application"
+end
+RUBY
+spin build embed -- -O2 --jobs=2 --split-parts=6
+./build/bin/embed "$root/build/unkernel.wasm" >guest.log
+test "$(grep -c '^back in the application$' guest.log)" = 2
+test "$(tr -d '\r' <guest.log | grep -cx EMBEDDED)" = 2
+echo "Two guest boots returned to the embedding application"

@@ -4,7 +4,59 @@ Boot Linux from [unkernel](https://github.com/pithings/unkernel) on [Wardite](ht
 
 The host runs the official `unkernel.wasm` unchanged. It uses Ruby fibers for Linux task switches and can boot either the bundled BusyBox shell or a read-only Alpine Linux image.
 
-[日本語の手順と検証記録](docs/verification-ja.md) · [Alpine boot times](#alpine-boot-times) · [Host source](host.rb) · [Alpine boot log](docs/results/alpine.log)
+[日本語の手順と検証記録](docs/verification-ja.md) · [Alpine boot times](#alpine-boot-times) · [Host source](lib/wardite/unkernel/host.rb) · [Alpine boot log](docs/results/alpine.log)
+
+## Use the host from a spin package
+
+The 0.2.0 release works with Spinel `2fd3bb6c2` and Wardite `v1.5.0-rc1`.
+Add this dependency to a Spinel application. The Git tag is sufficient.
+
+```toml
+[dependencies]
+wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref = "v0.2.0" }
+```
+
+For a quick example, save the following as `bin/guest.rb`. The kernel contains
+the BusyBox initramfs, so this example only needs one download.
+
+```ruby
+require "wardite-unkernel"
+
+host = Wardite::Unkernel::Host.new(console: false, input: "uname -srm\npoweroff -f\n")
+status = host.boot("build/images/unkernel.wasm")
+puts "guest exited with status #{status}"
+exit status
+```
+
+```sh
+spin vendor
+. ./vendor/packages/wardite-unkernel-0.2.0/script/fetch.sh
+fetch_guest build/images base
+spin build guest -- -O2
+./build/bin/guest
+```
+
+For an Alpine console use `fetch_guest build/images alpine` and
+`Host.new(alpine_path: "build/images/alpine.erofs")`. The console reads stdin
+and writes stdout. Use `sudo poweroff -f` inside Alpine to shut down. Only
+load kernels, images and project files you trust.
+
+Requiring the package does not inspect ARGV, open a disk or start a VM.
+A Host handles a single boot. Optional `input:` bytes are delivered at the
+first shell prompt. `boot` returns the guest exit status to the application.
+Create another Host to boot again. The built-in probe and process exit are
+confined to the [CLI wrapper](host.rb).
+
+The [session controller](lib/wardite/unkernel/session.rb) can run in a
+separate Ruby process. Pass `host_command:` as an argument vector for a custom
+VM executable and `console_io:` as a duplex stream for its serial terminal.
+The VM reads `WARDITE_UNKERNEL_DEVICES` and `WARDITE_UNKERNEL_EXEC` as shown
+in the wrapper. Device packets use descriptors 3 and 4. A session started by
+`Wardite::Unkernel.boot` exposes commands over vsock and `alive?` for monitoring.
+
+Run `spin test` for the package entry point, `./script/test-unit` for the CRuby
+tests and `./script/test-embed` for two boots in one standalone application.
+The existing `./run` command builds its own pinned toolchain independently.
 
 ## Start a shell
 
@@ -67,7 +119,7 @@ Use `sync` before a forced poweroff. Back up valuable images before use.
 
 Only the optional devices need a separate CRuby process. It talks to the
 host over inherited pipes, independently of the guest console. Run
-`ruby test/disk_test.rb` and `./script/test-data` to check disk operations
+`ruby test/cruby/disk_test.rb` and `./script/test-data` to check disk operations
 and two consecutive Alpine boots. Run `--measure` without device options
 to reproduce the original workload.
 
@@ -292,7 +344,7 @@ calling short blocks can cost more than interpreting them.
 
 ## How it works
 
-The standard Wardite CLI does not provide the kernel-specific imports. [The host](host.rb) supplies `env.memory`, the `unkernel` functions and the WASI Preview 1 calls used by this kernel. It reads the command line and initramfs from custom sections, then calls `_start`.
+The standard Wardite CLI does not provide the kernel-specific imports. [The host](lib/wardite/unkernel/host.rb) supplies `env.memory`, the `unkernel` functions and the WASI Preview 1 calls used by this kernel. It reads the command line and initramfs from custom sections, then calls `_start`.
 
 The [reference host](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) switches tasks with JavaScript Promise Integration. Here, each task runs in a Ruby `Fiber` on the same Wardite instance. `wasm_switch_to` parks the current fiber. The host resumes an existing task or starts one at `ret_from_fork`.
 
@@ -304,8 +356,8 @@ Copyright 2026 Uchio Kondo.
 
 The host code is licensed under [Apache-2.0](LICENSE). The upstream projects and downloaded images retain their own licenses.
 
-- [Wardite f6ac8c0](https://github.com/udzura/wardite/tree/f6ac8c0ad8c3dea387c2ded07979a875bb5f2793) provides the host bindings, task lifecycle and generated Wasm table entries used here. The original timings above used the 1.4.1 release.
-- [Spinel a64542970](https://github.com/matz/spinel/tree/a6454297079f25e7d1d4d0d094ffdd45b3d9ac0b) with Prism 1.9.0 and RBS 4.0.1.
+- [Wardite v1.5.0-rc1](https://github.com/udzura/wardite/tree/v1.5.0-rc1) provides the host bindings, task lifecycle and generated Wasm table entries used here. The original timings above used the 1.4.1 release.
+- [Spinel 2fd3bb6c2](https://github.com/matz/spinel/tree/2fd3bb6c2de760604359e48ec71d78b7be4b95f2) with Prism 1.9.0 and RBS 4.0.1.
 - [unkernel v0.3.0-261211-8c60aa6](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6) with Linux 7.3.8+ and optional Alpine 3.24.4. See [upstream third-party notices](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/THIRD-PARTY.md).
 
 ### Device events
@@ -316,4 +368,4 @@ as stdin. Only the VM thread accesses guest memory. It scatters read data,
 writes the status at request offset 28, queues the pointer for
 `wasm_driver_block_reap` and sets IRQ bit 3. A separate pipe writer keeps
 large replies from blocking the process that accepts new requests.
-Run `ruby test/link_test.rb` for partial packets, error status and IRQ tests.
+Run `ruby test/cruby/link_test.rb` for partial packets, error status and IRQ tests.

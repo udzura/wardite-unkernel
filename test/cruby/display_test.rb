@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
-require_relative "../lib/wardite/unkernel"
-require_relative "../lib/wardite/unkernel/display"
+require_relative "../../lib/wardite/unkernel"
+require_relative "../../lib/wardite/unkernel/display"
 
 class DisplayTest < Minitest::Test
   class Screen < Wardite::Unkernel::Display

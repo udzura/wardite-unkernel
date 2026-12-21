@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "unkernel/version"
 require_relative "unkernel/session"
 
 module Wardite

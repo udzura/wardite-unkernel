@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+exec ruby -Itest -e 'Dir["test/cruby/*_test.rb"].sort.each { |file| require_relative file }'

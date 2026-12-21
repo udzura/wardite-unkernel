@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
-require_relative "../devices"
+require_relative "../../lib/wardite/unkernel/devices"
 
 class LinkTest < Minitest::Test
   class Memory
@@ -19,7 +19,7 @@ class LinkTest < Minitest::Test
 
   def setup
     @mem = Memory.new
-    @link = DeviceLink.allocate
+    @link = Wardite::Unkernel::DeviceLink.allocate
     @link.reset_queues
     @link.irq = 256
     @link.instance_variable_set(:@size, 16384)

@@ -13,7 +13,7 @@ MARKERS = {
   abi: "kw_abi_version=7",
   linux: "Linux version 7.3.8+",
   init: "Run /init as init process",
-  prompt: "\e[6n", # KernelHost queues the input on this terminal query.
+  prompt: "\e[6n", # Host queues the input on this terminal query.
   uname: "\nLinux 7.3.8+ aarch64",
   echo: "\nSPINEL-PROBE-OK",
   poweroff: "reboot: Power down"
@@ -66,7 +66,7 @@ end
 
 output.delete!("\r")
 expected = [
-  /^\[host\] #{Regexp.escape(runtime)} Wardite 1\.4\.1, kw_abi_version=7$/,
+  /^\[host\] #{Regexp.escape(runtime)} Wardite 1\.5\.0-rc1, kw_abi_version=7$/,
   /^Linux 7\.3\.8\+ aarch64$/,
   /^SPINEL-PROBE-OK$/,
   /reboot: Power down/,

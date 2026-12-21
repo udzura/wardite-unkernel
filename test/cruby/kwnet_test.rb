@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
-require_relative "../lib/wardite/unkernel/kwnet"
+require_relative "../../lib/wardite/unkernel/kwnet"
 
 class KwnetTest < Minitest::Test
   Net = Wardite::Unkernel::Kwnet

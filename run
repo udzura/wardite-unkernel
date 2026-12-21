@@ -41,19 +41,14 @@ done
 runtime=${runtime:-spinel}
 guest=${guest:-alpine}
 
-mkdir -p build
-release=https://github.com/pithings/unkernel/releases/download/v0.3.0-261211-8c60aa6
-fetch_file build/unkernel.wasm 462be42ae29e3b0797dbb49fd55bf1a092d8b7f31c4dcd781c42038edd52d61b "$release/unkernel.wasm"
-if [ "$guest" = alpine ]; then
-  fetch_file build/alpine.erofs 562fe5903b78ff621cb06ba89c16a07a62eb951fbbad3a2873975a09541c28bc "$release/alpine.erofs"
-fi
+fetch_guest build "$guest"
 
 unset WARDITE_MIR_JIT RUBY_YJIT_ENABLE RUBY_ZJIT_ENABLE RUBYOPT RUBYLIB
 export SPINEL_WORKERS=2 WARDITE_MIR_WORKERS=1
 case "$runtime" in
   spinel)
     boot=./build/wardite-unkernel
-    if [ ! -x "$boot" ] || [ host.rb -nt "$boot" ] || [ devices.rb -nt "$boot" ] || [ kwemu.rb -nt "$boot" ] || [ build.sh -nt "$boot" ] || [ script/fetch.sh -nt "$boot" ]; then
+    if [ ! -x "$boot" ] || [ host.rb -nt "$boot" ] || [ wardite-unkernel.rb -nt "$boot" ] || [ -n "$(find lib/wardite/unkernel -name '*.rb' -newer "$boot" -print)" ] || [ build.sh -nt "$boot" ] || [ script/fetch.sh -nt "$boot" ]; then
       ./build.sh
     fi
     set -- "$boot" "$guest" ;;

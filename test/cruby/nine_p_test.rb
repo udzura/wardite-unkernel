@@ -2,7 +2,7 @@
 
 require "minitest/autorun"
 require "tmpdir"
-require_relative "../lib/wardite/unkernel/nine_p"
+require_relative "../../lib/wardite/unkernel/nine_p"
 
 class NinePTest < Minitest::Test
   def setup

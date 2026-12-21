@@ -2,7 +2,7 @@
 
 require "minitest/autorun"
 require "tmpdir"
-require_relative "../lib/wardite/unkernel/disk"
+require_relative "../../lib/wardite/unkernel/disk"
 
 class DiskTest < Minitest::Test
   Disk = Wardite::Unkernel::Disk

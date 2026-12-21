@@ -2,15 +2,15 @@
 set -eu
 cd "$(dirname "$0")"
 . ./script/fetch.sh
-mkdir -p build
+mkdir -p build/.toolchain
 
-# Use the same Spinel revision and runtime inputs as Wardite 1.4.1.
-pin=a6454297079f25e7d1d4d0d094ffdd45b3d9ac0b
-spinel="build/spinel-$pin"
+# Use the same Spinel revision and runtime inputs as Wardite 1.5.0-rc1.
+pin=2fd3bb6c2de760604359e48ec71d78b7be4b95f2
+spinel="build/.toolchain/spinel-$pin"
 
 fetch_wardite
 if [ ! -d "$spinel" ]; then
-  fetch_file "$spinel.tar.gz" e494cf1a6aac5aeeae7cfa758f7f0badc140f864396b11c3fd3b2b40cea4ce5f \
+  fetch_file "$spinel.tar.gz" b3f4a43a1f0a4591f43e558b125ff59508da02154c77951de5663efeefb6ed24 \
     "https://codeload.github.com/matz/spinel/tar.gz/$pin"
   (
     tmp=$(mktemp -d build/spinel.XXXXXXXX)

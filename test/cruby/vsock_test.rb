@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
-require_relative "../lib/wardite/unkernel"
+require_relative "../../lib/wardite/unkernel"
 
 class VsockTest < Minitest::Test
   include Wardite::Unkernel

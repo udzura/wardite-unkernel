@@ -16,7 +16,7 @@ module Wardite
       def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false,
                      display: false, pointer: :auto, host_cursor: false,
                      kwemu_jit: false, xkb_cache: false, commands: false,
-                     timeout: 600, log: File::NULL)
+                     timeout: 600, log: File::NULL, host_command: nil, console_io: nil)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
         raise ArgumentError, "XKB cache requires Alpine" if xkb_cache && guest != "alpine"
@@ -28,18 +28,25 @@ module Wardite
           raise ArgumentError, "host cursor requires Alpine, display, kwtty and auto or absolute input"
         end
         @host_cursor = host_cursor
+        @kwemu_jit = kwemu_jit
         @data = data
         @share = share
         @net = net
         @show_display = display
-        @console = console
+        @console = console || !console_io.nil?
+        @console_io = console_io
         @commands = commands
         @timeout = timeout
         @log = log
         @ready = Queue.new
-        @command = [File.join(ROOT, "run"), "--runtime", runtime, guest]
-        @command << "--kwemu-jit" if kwemu_jit
-        @command << "--console" if console
+        if host_command
+          raise ArgumentError, "expected a host argument vector" unless host_command.is_a?(Array) && !host_command.empty?
+          @command = host_command.dup
+        else
+          @command = [File.join(ROOT, "run"), "--runtime", runtime, guest]
+          @command << "--kwemu-jit" if kwemu_jit
+          @command << "--console" if @console
+        end
       end
 
       def start
@@ -77,6 +84,10 @@ module Wardite
         stop
         @root&.close
         raise
+      end
+
+      def alive?
+        @thread && @thread.alive?
       end
 
       def wait
@@ -150,7 +161,16 @@ module Wardite
         features << "vsock" if @commands
         env = { "WARDITE_UNKERNEL_DEVICES" => features.join(","),
                 "WARDITE_UNKERNEL_EXEC" => @commands ? "1" : nil }
-        io = @commands && !@console ? { in: File::NULL, out: @log, err: [:child, :out] } : {}
+        # Custom hosts implement the same two device pipes as ./run. Keep
+        # terminal bytes separate from diagnostics and the vsock channel.
+        env["WARDITE_KWEMU_JIT"] = "1" if @kwemu_jit
+        io = if @console_io
+          { in: @console_io, out: @console_io, err: @log }
+        elsif @commands && !@console
+          { in: File::NULL, out: @log, err: [:child, :out] }
+        else
+          {}
+        end
         pid = Process.spawn(env, *@command, 3 => recv_io, 4 => send_io, **io)
         recv_io.close
         send_io.close

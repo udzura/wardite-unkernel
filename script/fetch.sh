@@ -1,4 +1,4 @@
-# Shared by build.sh and run. All paths are relative to the repository root.
+# Source from build.sh, run or a spin consumer.
 verify_sha256() {
   printf '%s  %s\n' "$1" "$2" | shasum -a 256 -c -s - || {
     echo "SHA-256 mismatch: $2" >&2
@@ -37,16 +37,32 @@ unpack_gem() (
   mv "$tmp" "$target"
 )
 
-# Includes prepared Wasm table entries and wrapped i64 loads and stores.
-wardite_rev=f6ac8c0ad8c3dea387c2ded07979a875bb5f2793
-wardite=build/wardite-$wardite_rev
+# Wardite 1.5.0-rc1, also used by spin.toml.
+wardite_rev=9cae8e6f98b6186cfe6f6a8df5fcc62f3eb77c16
+# spin scans the project for .rbs sidecars. Keep downloaded sources,
+# including the compiler's intentionally invalid test fixtures, out of it.
+wardite=build/.toolchain/wardite-$wardite_rev
 fetch_wardite() (
   set -eu
+  mkdir -p build/.toolchain
   if [ -d "$wardite" ]; then exit; fi
-  fetch_file "$wardite.tar.gz" 3d43a1c5f0fdae589c76ca4a27edcb563fca31e4b25f38cbb7b701b281aab74a \
+  fetch_file "$wardite.tar.gz" f20e2680323446797d25bcdb6a3f9cd08f2b44be220a284f3703dbe10fa4fef3 \
     "https://codeload.github.com/udzura/wardite/tar.gz/$wardite_rev"
   tmp=$(mktemp -d build/wardite.XXXXXXXX)
   trap 'rm -rf "$tmp"' EXIT
   tar -xzf "$wardite.tar.gz" --strip-components=1 -C "$tmp"
   mv "$tmp" "$wardite"
+)
+
+# Fetch the same verified inputs for the CLI and custom Host programs.
+fetch_guest() (
+  set -eu
+  dir=$1
+  guest=$2
+  mkdir -p "$dir"
+  release=https://github.com/pithings/unkernel/releases/download/v0.3.0-261211-8c60aa6
+  fetch_file "$dir/unkernel.wasm" 462be42ae29e3b0797dbb49fd55bf1a092d8b7f31c4dcd781c42038edd52d61b "$release/unkernel.wasm"
+  if [ "$guest" = alpine ]; then
+    fetch_file "$dir/alpine.erofs" 562fe5903b78ff621cb06ba89c16a07a62eb951fbbad3a2873975a09541c28bc "$release/alpine.erofs"
+  fi
 )

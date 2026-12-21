@@ -2,7 +2,7 @@
 
 require "minitest/autorun"
 require "pty"
-require_relative "../script/command_output"
+require_relative "../../script/command_output"
 
 class CommandOutputTest < Minitest::Test
   def test_terminal_returns_to_column_one_once_per_line

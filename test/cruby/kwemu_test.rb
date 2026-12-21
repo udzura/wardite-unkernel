@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
-require_relative "../kwemu"
+require_relative "../../lib/wardite/unkernel/kwemu"
 
 class KwemuTest < Minitest::Test
   class Slot
@@ -31,14 +31,14 @@ class KwemuTest < Minitest::Test
   end
 
   def test_disabled
-    jit = Kwemu.new(false)
+    jit = Wardite::Unkernel::Kwemu.new(false)
     assert_equal 0, jit.caps
     assert_equal(-1, jit.compile(nil, 0, 1, 1))
     assert_nil jit.free(1)
   end
 
   def test_replacement_and_failure_preserve_the_original_handle_until_free
-    jit = Kwemu.new(true)
+    jit = Wardite::Unkernel::Kwemu.new(true)
     table = Table.new
     store = Struct.new(:memories, :tables).new([:memory], [table])
     assert_equal 19, jit.caps
