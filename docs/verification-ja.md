@@ -2,7 +2,7 @@
 
 ## 拡張ホストでの検証
 
-[Wardite 3f6ffac](https://github.com/udzura/wardite/tree/3f6ffac2ef8b09cec50d673ab83a4891f8850674) に固定し、カーネルの import と起動用セクションをロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
+[Wardite f6ac8c0](https://github.com/udzura/wardite/tree/f6ac8c0ad8c3dea387c2ded07979a875bb5f2793) に固定し、カーネルの import と起動用セクションをロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
 
 | 再現コマンド | Spinel 版で確認した内容 |
 |---|---|

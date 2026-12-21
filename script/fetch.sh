@@ -37,13 +37,13 @@ unpack_gem() (
   mv "$tmp" "$target"
 )
 
-# Includes prepared Wasm table entries and the MIR dispatch optimizations.
-wardite_rev=3f6ffac2ef8b09cec50d673ab83a4891f8850674
+# Includes prepared Wasm table entries and wrapped i64 loads and stores.
+wardite_rev=f6ac8c0ad8c3dea387c2ded07979a875bb5f2793
 wardite=build/wardite-$wardite_rev
 fetch_wardite() (
   set -eu
   if [ -d "$wardite" ]; then exit; fi
-  fetch_file "$wardite.tar.gz" 90c6e81a6fb7b6f84584fe74943a699473eb8cceb8d470481931707e0769f3a4 \
+  fetch_file "$wardite.tar.gz" 3d43a1c5f0fdae589c76ca4a27edcb563fca31e4b25f38cbb7b701b281aab74a \
     "https://codeload.github.com/udzura/wardite/tar.gz/$wardite_rev"
   tmp=$(mktemp -d build/wardite.XXXXXXXX)
   trap 'rm -rf "$tmp"' EXIT
