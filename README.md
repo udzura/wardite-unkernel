@@ -212,6 +212,37 @@ Both `--measure` and `./script/test` use Ruby to check the transcript and exit s
 
 The original samples used [commit 496afbc](https://github.com/udzura/wardite-unkernel/commit/496afbceae5f3c9015ef7bed7f3cb6c9b9c363fc) with a local copy of the host for CRuby. That copy replaced the Spinel-only guard with `require "wardite/wasi"`. The original external Python timer used the same event boundaries as the Ruby driver. Its `ruby` label corresponds to `--runtime cruby`.
 
+## Reuse Xorg keymaps on Alpine
+
+Start with a data disk that already has Xorg, xkbcomp and xkeyboard-config
+installed. The stock Alpine image does not contain a desktop.
+
+```sh
+./run alpine --display --data /path/to/kwdata.ext4 --xkb-cache --console
+```
+
+After the host reports that the cache is enabled, start the desktop as
+usual. The Ruby option is `Wardite::Unkernel.boot(display: true, data: path,
+xkb_cache: true)`. This opt-in step runs a setup script as guest root. Two
+guest bind mounts keep the packaged compiler available and put a wrapper
+at `/usr/bin/xkbcomp` until shutdown. Leave the flag off to use the original
+compiler at the next boot.
+
+The wrapper recognizes Alpine Xorg's root invocation for display `:0`.
+It saves successful binary keymaps in the guest's private
+`/var/cache/wardite-xkb` directory. Subsequent calls check the source on
+stdin, arguments, compiler and APK database metadata, and the names, sizes,
+mtimes and change times of the XKB tree. A matching entry is copied
+to `/var/lib/xkb/server-0.xkm`. Other invocations and custom include paths
+go to the original compiler. Avoid upgrading XKB packages while the bind
+mounts are active. Boot without the flag for package maintenance.
+
+Inspect `/run/wardite-xkb/events` inside the guest to see misses and hits.
+The first use pays for both the metadata scan and compilation. This helps
+repeat starts and does not speed up rendering after the keymap loads.
+Run `./script/test-xkb-cache /path/to/kwdata.ext4` with the guest stopped
+to exercise hit, invalidation and failure cases on a temporary disk copy.
+
 ## Experimental kwemu JIT
 
 ```sh

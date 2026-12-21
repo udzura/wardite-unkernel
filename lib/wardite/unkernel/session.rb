@@ -14,9 +14,12 @@ module Wardite
       attr_reader :display
 
       def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false,
-                     display: false, kwemu_jit: false, commands: false, timeout: 600, log: File::NULL)
+                     display: false, kwemu_jit: false, xkb_cache: false, commands: false,
+                     timeout: 600, log: File::NULL)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
+        raise ArgumentError, "XKB cache requires Alpine" if xkb_cache && guest != "alpine"
+        @xkb_cache = xkb_cache
         @data = data
         @share = share
         @net = net
@@ -42,6 +45,13 @@ module Wardite
           stop
           @thread.value
           raise IOError, "guest failed to reach the shell with kwvsock"
+        end
+        if @xkb_cache
+          script = File.read(File.join(ROOT, "guest/enable-xkb-cache.sh"))
+          wrapper = File.binread(File.join(ROOT, "guest/xkbcomp"))
+          result = exec("/bin/sh", "-ec", script, stdin: wrapper, user: "0")
+          raise IOError, "XKB cache setup failed: #{result.stderr}" unless result.success?
+          warn "[host] enabled XKB cache for Xorg :0" if @console
         end
         if @root
           result = exec("/usr/bin/kwbox", "9p", "host", "/mnt/host", "ro", user: "0")
