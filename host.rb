@@ -132,24 +132,32 @@ class KernelHost
       end
     end
     timeout = delay < 0 ? 0.1 : delay / 1e9
+    link = @devices
+    woke = false
     if @pending.empty?
-      if @interactive && @ready && !@stdin_closed && stdin >= 0
-        if IO.select([STDIN], nil, nil, timeout)
+      console = @interactive && @ready && !@stdin_closed && stdin >= 0
+      readers = []
+      readers << STDIN if console
+      readers << link.reader if link
+      if link && m.read_u32(link.irq) != 0
+        woke = true
+      elsif readers.empty?
+        sleep(timeout) if timeout > 0
+      elsif IO.select(readers, nil, nil, timeout)
+        woke = true
+        link.pump(m) if link
+        if console && IO.select([STDIN], nil, nil, 0.0)
           begin
             @pending = STDIN.readpartial(512)
           rescue EOFError
             @stdin_closed = true
-            m.write_bytes(dst, [0].pack("V"))
-            return 0
           end
         end
-      elsif timeout > 0
-        sleep(timeout)
       end
     end
     if stdin >= 0 && !@pending.empty?
       m.write_bytes(out, m.read_bytes(stdin, 8) + [0, 1, @pending.bytesize, 0].pack("vCx5Q<Q<"))
-    elsif clock >= 0
+    elsif clock >= 0 && !woke
       m.write_bytes(out, m.read_bytes(clock, 8) + ("\0" * 24))
     else
       m.write_bytes(dst, [0].pack("V"))
@@ -157,6 +165,15 @@ class KernelHost
     end
     m.write_bytes(dst, [1].pack("V"))
     0
+  end
+
+  # @rbs ins: Wardite::Instance
+  def attach(ins)
+    link = @devices
+    return unless link
+    word = ins.exports["wasm_host_irqs"]
+    raise "no host IRQ word" unless word.is_a?(Wardite::Global)
+    link.irq = word.value.value.to_i
   end
 
   def yield_once
@@ -226,13 +243,21 @@ class KernelHost
     uk.register_function(:kw_host_jit_caps, -> (_s, _a) { 0 })
     uk.register_function(:wasm_driver_block_info, -> (s, a) { host.block_info(s.memories.fetch(0), a) })
     uk.register_function(:wasm_driver_block_submit, -> (s, a) { host.block_submit(s.memories.fetch(0), a[0].value.to_i) })
-    uk.register_function(:wasm_driver_block_reap, -> (_s, _a) { 0 })
+    link = @devices
+    uk.register_function(:wasm_driver_block_reap, -> (_s, _a) { link ? link.reap : 0 })
 
     wasi = Wardite::WasiSnapshotPreview1.new(argv: ["vmlinux", cmd])
     wasi.override(:fd_prestat_get, -> (s, a) { host.preopen(s.memories.fetch(0), a) })
     wasi.override(:path_open, -> (s, a) { host.open_initrd(s.memories.fetch(0), a) })
     wasi.override(:fd_filestat_get, -> (s, a) { host.file_stat(s.memories.fetch(0), a) })
     wasi.override(:fd_close, -> (_s, a) { a[0].value == 4 ? 0 : 8 })
+    if link
+      # Every kernel slice reads the clock before checking wasm_host_irqs.
+      wasi.override(:clock_time_get, -> (s, a) {
+        link.pump(s.memories.fetch(0))
+        wasi.clock_time_get(s, a)
+      })
+    end
     wasi.override(:sched_yield, -> (_s, _a) { host.yield_once })
     wasi.override(:poll_oneoff, -> (s, a) { host.poll(s.memories.fetch(0), a) })
     wasi.override(:fd_read, -> (s, a) { host.input(s.memories.fetch(0), a) })
@@ -265,4 +290,5 @@ ins = File.open(path, "rb") do |file|
     custom_sections: ["unkernel.initrd", "unkernel.cmdline", "unkernel.datadisk"], host: -> (info) { host.imports(info) })
 end
 $stderr.puts "[host] #{runtime} Wardite #{Wardite::VERSION}, kw_abi_version=#{ins.runtime.call_unboxed("kw_abi_version", [])}"
+host.attach(ins)
 host.run(ins.runtime)

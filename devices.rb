@@ -4,9 +4,20 @@
 # Dedicated pipes to the optional Ruby device process. The terminal stays
 # on fd 0/1. A frame is a one-byte tag, a u32le length and binary data.
 class DeviceLink
-  attr_reader :size
+  attr_reader :size, :reader
+  attr_accessor :irq
+
+  # @rbs @pending: Hash[Integer, Array[Integer]]
+  # @rbs @done: Array[Integer]
+  def reset_queues
+    @pending = {}
+    @done = []
+    @irq = 0
+    @buffer = "".b
+  end
 
   def initialize(template)
+    reset_queues
     @reader = IO.new(3, "rb")
     @writer = IO.new(4, "wb")
     send_frame("I", template)
@@ -45,22 +56,70 @@ class DeviceLink
     end
     return -5 unless total == length
 
-    data = [op, offset, length].pack("VQ<V")
+    return -5 if @pending.key?(p) || @pending.size >= 256
+    data = [p, op, offset, length].pack("VVQ<V")
     if op == 1
       count.times { |i| data << m.read_bytes(addresses.fetch(i), lengths.fetch(i)) }
     end
+    # Only the VM thread touches guest memory. Save a copy of the scatter
+    # list before returning control to Linux.
+    @pending[p] = op == 0 ? addresses + lengths : []
     send_frame("B", data)
-    return -5 unless @reader.read(1) == "Y"
-    if op == 0
-      bytes = @reader.read(length).to_s
-      raise "short disk read" unless bytes.bytesize == length
-      pos = 0
+    1
+  end
+
+  def reap
+    @done.shift || 0
+  end
+
+  # @rbs m: Wardite::Memory
+  def raise_irq(m, bit)
+    m.write_bytes(@irq, [m.read_u32(@irq) | (1 << bit)].pack("V"))
+  end
+
+  # @rbs m: Wardite::Memory
+  def complete(m, body)
+    p = body.unpack1("V")
+    segments = @pending.delete(p) || raise("unknown block completion")
+    status = body.getbyte(4) == 0 ? 0 : -5
+    if status == 0
+      pos = 5
+      count = segments.length / 2
       count.times do |i|
-        len = lengths.fetch(i)
-        m.write_bytes(addresses.fetch(i), bytes.byteslice(pos, len).to_s)
+        len = segments.fetch(count + i)
+        raise "short block response" if pos + len > body.bytesize
+        m.write_bytes(segments.fetch(i), body.byteslice(pos, len).to_s)
         pos += len
       end
+      raise "long block response" unless pos == body.bytesize
     end
-    0
+    m.write_bytes(p + 28, [status].pack("V"))
+    @done << p
+    raise_irq(m, 3)
+  end
+
+  # Read at most one pipe chunk at a time. An incomplete frame must not
+  # block the VM or turn into a timer expiration.
+  # @rbs m: Wardite::Memory
+  def pump(m)
+    return false unless IO.select([@reader], nil, nil, 0.0)
+    @buffer << @reader.readpartial(65536)
+    delivered = false
+    while @buffer.bytesize >= 5
+      length = @buffer.byteslice(1, 4).to_s.unpack1("V")
+      raise "oversized device packet" if length > 1048576
+      break if @buffer.bytesize < 5 + length
+      tag = @buffer.getbyte(0)
+      body = @buffer.byteslice(5, length).to_s
+      @buffer = @buffer.byteslice(5 + length, @buffer.bytesize).to_s
+      case tag
+      when 66 # B
+        complete(m, body)
+      else
+        raise "unknown device packet"
+      end
+      delivered = true
+    end
+    delivered
   end
 end

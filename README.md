@@ -124,3 +124,13 @@ The host code is licensed under [Apache-2.0](LICENSE). The upstream projects and
 - [Wardite 94e7f2d](https://github.com/udzura/wardite/tree/94e7f2dde0c4b030ab48be213e24b4dbdce54f52) from the unmerged Wardite PR stack through #119. It provides the host bindings, custom sections and task lifecycle used here. The original timings above used the 1.4.1 release.
 - [Spinel a64542970](https://github.com/matz/spinel/tree/a6454297079f25e7d1d4d0d094ffdd45b3d9ac0b) with Prism 1.9.0 and RBS 4.0.1.
 - [unkernel v0.3.0-261211-8c60aa6](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6) with Linux 7.3.8+ and optional Alpine 3.24.4. See [upstream third-party notices](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/THIRD-PARTY.md).
+
+### Device events
+
+The VM submits kwdata requests asynchronously and checks completions at
+kernel clock reads and in WASI `poll_oneoff`. Replies wake the same wait
+as stdin. Only the VM thread accesses guest memory. It scatters read data,
+writes the status at request offset 28, queues the pointer for
+`wasm_driver_block_reap` and sets IRQ bit 3. A separate pipe writer keeps
+large replies from blocking the process that accepts new requests.
+Run `ruby test/link_test.rb` for partial packets, error status and IRQ tests.
