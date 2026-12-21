@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 . ./script/fetch.sh
 
 usage() {
-  echo "usage: ./run [--runtime spinel|cruby|yjit] [base|alpine] [--console|--measure] [--data FILE] [--share DIR] [--net] [--display] [--exec COMMAND ARG...]"
+  echo "usage: ./run [--runtime spinel|cruby|yjit] [base|alpine] [--console|--measure] [--data FILE] [--share DIR] [--net] [--display] [--kwemu-jit] [--exec COMMAND ARG...]"
 }
 
 invalid() {
@@ -31,6 +31,7 @@ while [ "$#" -gt 0 ]; do
         *) invalid ;;
       esac ;;
     base|alpine) [ -z "$guest" ] || invalid; guest=$1 ;;
+    --kwemu-jit) export WARDITE_KWEMU_JIT=1 ;;
     --console|--measure) [ -z "$mode" ] || invalid; mode=$1 ;;
     -h|--help) usage; exit 0 ;;
     *) invalid ;;
@@ -52,7 +53,7 @@ export SPINEL_WORKERS=2 WARDITE_MIR_WORKERS=1
 case "$runtime" in
   spinel)
     boot=./build/wardite-unkernel
-    if [ ! -x "$boot" ] || [ host.rb -nt "$boot" ] || [ devices.rb -nt "$boot" ] || [ build.sh -nt "$boot" ] || [ script/fetch.sh -nt "$boot" ]; then
+    if [ ! -x "$boot" ] || [ host.rb -nt "$boot" ] || [ devices.rb -nt "$boot" ] || [ kwemu.rb -nt "$boot" ] || [ build.sh -nt "$boot" ] || [ script/fetch.sh -nt "$boot" ]; then
       ./build.sh
     fi
     set -- "$boot" "$guest" ;;

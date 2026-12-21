@@ -18,7 +18,7 @@ MARKERS = {
   echo: "\nSPINEL-PROBE-OK",
   poweroff: "reboot: Power down"
 }.freeze
-sample = { runtime: runtime, guest: guest, started: Time.now.iso8601(6) }
+sample = { runtime: runtime, guest: guest, kwemu_jit: ENV["WARDITE_KWEMU_JIT"] == "1", started: Time.now.iso8601(6) }
 $stdout.sync = true
 puts "#{runtime} #{guest} (#{path})"
 
