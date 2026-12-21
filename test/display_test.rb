@@ -6,6 +6,12 @@ require_relative "../lib/wardite/unkernel/display"
 
 class DisplayTest < Minitest::Test
   class Screen < Wardite::Unkernel::Display
+    attr_accessor :time
+
+    def now
+      time || super
+    end
+
     def open_viewer
       @ready << true
       File.open(File::NULL, "w")
@@ -79,5 +85,42 @@ class DisplayTest < Minitest::Test
 
   def test_invalid_mode
     assert_raises(ArgumentError) { Wardite::Unkernel::Session.new(display: true, pointer: :invalid) }
+  end
+
+  def test_latest_motion_precedes_button_and_key
+    start.time = 1.0
+    [100, 200, 300].each { |x| @screen.event(3, x, 500, 0, 0) }
+    assert_equal 100, packet.first.last
+    assert_empty @events
+    @screen.event(2, 272, 1, 0, 0)
+    assert_equal 300, packet.first.last
+    assert_equal 272, packet.first[2]
+    @screen.event(3, 400, 500, 0, 0)
+    @screen.key(30, true)
+    assert_equal 400, packet.first.last
+    assert_equal 30, packet.first[2]
+  end
+
+  def test_last_motion_is_sent_while_frame_is_outstanding
+    start.time = 1.0
+    @screen.attach([2, 2, 8, 0x34325258].pack("V4"))
+    @screen.event(3, 100, 200, 0, 0)
+    @screen.event(3, 300, 400, 0, 0)
+    assert_equal 100, packet.first.last
+    assert_empty @events
+    @screen.time = 1.02
+    assert_equal 300, packet.first.last
+  end
+
+  def test_pending_motion_is_discarded_when_tablet_closes
+    start.time = 1.0
+    @screen.event(3, 100, 200, 0, 0)
+    @screen.event(3, 300, 400, 0, 0)
+    @screen.mask = 3
+    @screen.event(3, 100, 200, 4, 0)
+    @screen.event(3, 100, 200, 7, 0)
+    @screen.key(30, true)
+    assert_equal [100, 4, 7, 1], 4.times.map { packet.first.last }
+    assert_empty @events
   end
 end

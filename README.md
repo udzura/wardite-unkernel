@@ -167,6 +167,9 @@ when it is open, falling back to the relative mouse. Xorg can open both.
 Use `--pointer relative` for games, `--pointer absolute` for tablet-only
 input or `--pointer both` to inspect both devices in glimmer. The Ruby
 option is `pointer: :auto`. The display mask still reports every open device.
+Tablet motion is paced independently of video at up to 60 Hz. A key,
+button, wheel or focus change flushes the latest position immediately.
+Relative motion and diagnostic `both` mode bypass this limit.
 
 The controller requests at most one frame at a time. The VM reads the
 current XRGB8888 or ARGB8888 buffer, including its row stride, and queues
