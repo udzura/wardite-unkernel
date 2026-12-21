@@ -1,0 +1,32 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "tmpdir"
+require_relative "../lib/wardite/unkernel"
+
+abort "usage: ./script/test-host-cursor ALPINE_DESKTOP.ext4" unless ARGV.size == 1 && File.file?(ARGV.first)
+ENV["SDL_VIDEODRIVER"] = "dummy"
+source = File.realpath(ARGV.first)
+
+def read_server(vm, path)
+  result = vm.exec("cat", path, user: "0")
+  raise result.stderr unless result.success? && !result.stdout.empty?
+  result.stdout
+end
+
+Dir.mktmpdir do |dir|
+  disk = File.join(dir, "copy.ext4")
+  copy = RUBY_PLATFORM.include?("darwin") ? ["cp", "-c"] : ["cp", "--reflink=auto", "--sparse=always"]
+  raise "disk copy failed" unless system(*copy, source, disk)
+  original = Wardite::Unkernel.boot(display: true, data: disk, host_cursor: true) do |vm|
+    wrapper = read_server(vm, "/usr/bin/Xorg")
+    raise "missing -nocursor" unless wrapper.include?('-nocursor "$@"')
+    result = vm.exec("/usr/bin/Xorg", "-version", user: "0")
+    raise "Xorg did not start: #{result.stderr}" unless result.success?
+    read_server(vm, "/run/wardite-cursor/Xorg")
+  end
+  Wardite::Unkernel.boot(display: true, data: disk) do |vm|
+    raise "Xorg was changed on disk" unless read_server(vm, "/usr/bin/Xorg") == original
+  end
+  puts "Xorg host cursor wrapper and clean reboot OK"
+end
