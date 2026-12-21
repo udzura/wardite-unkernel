@@ -25,7 +25,26 @@ Alpine で `wget` を実行すると、ゲストの Linux がソケットを管�
 
 [公式の JavaScript ホスト](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/net.ts#L3-L18) はゲストからの TCP 接続を終端し、外部への接続をバックエンドに渡す。ここでは [libslirp を使うヘルパー](../native/kwnet.c) がゲスト側の接続を終端し、ホスト OS のソケットで接続先と通信する。[Ruby 側](../lib/wardite/unkernel/kwnet.rb) は kwnet から任された TCP セグメントの分割とチェックサム計算を行う。ホストからゲストにコマンドを送る `--exec` は vsock を使うので、ネットワークを無効にしたまま利用できる。
 
+### kwemu JIT
+
 `./run alpine --kwemu-jit --measure` ではゲストの kwemu が頻出する AArch64 命令列を Wasm に変換する。ホストはメモリと関数テーブルを共有してコンパイルを完了し、関数を差し替える。解放時には元の関数に戻す。生成と呼び出しのコストがあるため既定では無効にしている。Wardite 自身の MIR JIT も無効のまま。
+
+### XKB コンパイル結果の再利用
+
+Xorg は起動時に、キーボード配列や修飾キーなどの設定を `xkbcomp` に渡して、バイナリ形式のキーマップ（`.xkm`）を作る。
+`--xkb-cache` はこの処理をゲスト内で省くためのオプション。Xorg、xkbcomp、xkeyboard-config を導入済みの Alpine データディスクを指定する。
+
+```sh
+./run alpine --display --data /path/to/kwdata.ext4 --xkb-cache --console
+```
+
+ホストが有効化を通知したら、通常どおりデスクトップを起動する。ゲストの root 権限で一時的に bind mount し、Xorg が `:0` 用に呼び出す形式だけを対象にする。パッケージの更新時にはこのオプションを外して起動する。
+
+- キーマップの入力と引数、コンパイラと APK 管理情報、XKB 設定ツリーのパス・サイズ・更新時刻・変更時刻を照合する。変更があれば作り直す。
+- 成功した結果はゲスト内の `/var/cache/wardite-xkb` に保存する。起動ごとの利用状況は `/run/wardite-xkb/events` で確認できる。
+- `./script/test-xkb-cache /path/to/kwdata.ext4` は複製したディスクで、同一入力の出力一致、配列変更、設定更新、失敗時の動作を検証する。
+
+macOS arm64、Spinel、SDL ダミードライバーで Alpine の Xorg を起動すると、初回は2件とも `miss`、同一ディスクの再起動後は2件とも `hit` だった。初回には照合のコストが加わる。再利用で短縮できるのはキーマップ作成の時間で、起動後の描画速度には影響しない。
 
 ## 初回の検証記録（Wardite 1.4.1）
 

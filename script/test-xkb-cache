@@ -1,0 +1,64 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "tmpdir"
+require_relative "../lib/wardite/unkernel"
+
+abort "usage: ./script/test-xkb-cache ALPINE_DESKTOP.ext4" unless ARGV.size == 1 && File.file?(ARGV.first)
+source = File.realpath(ARGV.first)
+OUTPUT = "/var/lib/xkb/server-0.xkm"
+COMMAND = ["/usr/bin/xkbcomp", "-w", "1", "-R/usr/share/X11/xkb", "-xkm", "-",
+           "-em1", "The XKEYBOARD keymap compiler (xkbcomp) reports:", "-emp", "> ",
+           "-eml", "Errors from xkbcomp are not fatal to the X server", OUTPUT].freeze
+MAP = <<~XKB
+  xkb_keymap "default" {
+    xkb_keycodes { include "xfree86+aliases(qwerty)" };
+    xkb_types { include "complete" };
+    xkb_compatibility { include "complete" };
+    xkb_symbols { include "pc+us+inet(pc105)" };
+    xkb_geometry { include "pc(pc105)" };
+  };
+XKB
+
+def run(guest, *args, **options)
+  result = guest.exec(*args, user: "0", **options)
+  raise "guest command failed: #{result.stderr}" unless result.success?
+  result.stdout
+end
+
+def compile(guest, map)
+  start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  run(guest, *COMMAND, stdin: map)
+  elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
+  data = run(guest, "cat", OUTPUT)
+  raise "missing XKM" if data.empty?
+  run(guest, "rm", OUTPUT)
+  puts format("xkbcomp %.3f s, %d bytes", elapsed, data.bytesize)
+  data
+end
+
+Dir.mktmpdir do |dir|
+  disk = File.join(dir, "copy.ext4")
+  copy = RUBY_PLATFORM.include?("darwin") ? ["cp", "-c"] : ["cp", "--reflink=auto", "--sparse=always"]
+  raise "could not copy the desktop image" unless system(*copy, source, disk)
+  original = Wardite::Unkernel.boot(data: disk, xkb_cache: true) do |guest|
+    # All mutations are confined to a private copy, including the invalidation test.
+    run(guest, "touch", "/usr/share/X11/xkb/symbols/us")
+    data = compile(guest, MAP)
+    raise "expected a miss" unless run(guest, "cat", "/run/wardite-xkb/events").split == ["miss"]
+    data
+  end
+  Wardite::Unkernel.boot(data: disk, xkb_cache: true) do |guest|
+    # Vary the order in which the overlay assigns directory inode numbers.
+    run(guest, "ls", "-l", "/usr/bin", "/etc", "/var/lib")
+    raise "different cached XKM" unless compile(guest, MAP) == original
+    raise "layout ignored" if compile(guest, MAP.sub("+us+", "+de+")) == original
+    run(guest, "touch", "/usr/share/X11/xkb/symbols/us")
+    raise "unexpected XKM after touch" unless compile(guest, MAP) == original
+    failure = guest.exec(*COMMAND, user: "0", stdin: "invalid keymap")
+    raise "bad input accepted" if failure.success?
+    events = run(guest, "cat", "/run/wardite-xkb/events").split
+    raise "unexpected events: #{events.inspect}" unless events == %w[hit miss miss]
+    puts "XKB cache OK (miss, reboot, #{events.join(', ')})"
+  end
+end

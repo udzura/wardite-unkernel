@@ -1,0 +1,52 @@
+#!/bin/sh
+# Only cache the stdin-to-XKM invocation made by Alpine's root Xorg.
+real=/run/wardite-xkb/compiler
+root=/usr/share/X11/xkb
+cache=/var/cache/wardite-xkb
+out=/var/lib/xkb/server-0.xkm
+if [ "$#" != 12 ] || [ "$1" != -w ] || [ "$2" != 1 ] ||
+   [ "$3" != "-R$root" ] || [ "$4" != -xkm ] || [ "$5" != - ] ||
+   [ "$6" != -em1 ] || [ "$8" != -emp ] || [ "${10}" != -eml ] ||
+   [ "${12}" != "$out" ] || [ "$(id -u)" != 0 ] || [ -L "$out" ]; then
+  exec "$real" "$@"
+fi
+
+umask 077
+tmp=$(mktemp -d /run/wardite-xkb/work.XXXXXXXX) || exec "$real" "$@"
+trap 'rm -rf "$tmp"' EXIT
+cat >"$tmp/input" || exit 1
+
+# Include the directory entries and inode change times as well as mtimes.
+# The installed package database covers compiler library upgrades.
+manifest() {
+  printf '%s\0' v1 "$@"
+  stat -c '%n %i %s %y %z' "$real" /lib/apk/db/installed || return 1
+  # Overlay directory inode numbers depend on lookup order after boot.
+  find "$root" -exec stat -c '%n %s %y %z' {} + || return 1
+  cat "$tmp/input"
+}
+
+# Custom includes can have dependencies outside the guest's XKB tree.
+if ! find "$root" -type l -print >"$tmp/links" || [ -s "$tmp/links" ] ||
+   grep -Eq '(/|\.\.|%|\\)' "$tmp/input" ||
+   ! manifest "$@" >"$tmp/key"; then
+  "$real" "$@" <"$tmp/input"
+  exit $?
+fi
+if ! sum=$(sha256sum <"$tmp/key"); then
+  "$real" "$@" <"$tmp/input"
+  exit $?
+fi
+entry=$cache/${sum%% *}.xkm
+if [ -s "$entry" ] && cp "$entry" "$out"; then
+  echo hit >>/run/wardite-xkb/events
+  exit 0
+fi
+
+"$real" "$@" <"$tmp/input" || exit $?
+echo miss >>/run/wardite-xkb/events
+# Publish only a complete result. A cache write error must not fail Xorg.
+if [ -s "$out" ] && stage=$(mktemp "$cache/.result.XXXXXXXX"); then
+  cp "$out" "$stage" && mv -f "$stage" "$entry" || rm -f "$stage"
+fi
+exit 0
