@@ -77,8 +77,16 @@ module Wardite
         raise Errno::EACCES if name.empty? || name == "." || name == ".." || name.include?("/") || name.include?("\0")
         raise Errno::ENOTDIR unless dir.stat.directory?
         fd = OPEN_AT.call(dir.fileno, name, File::RDONLY | File::NOFOLLOW | File::NONBLOCK | File::NOCTTY)
-        raise SystemCallError.new("openat", Fiddle.last_error) if fd < 0
-        file = File.for_fd(fd, "rb")
+        if fd < 0
+          # Fluxpinel does not map SystemCallError.new(message, errno)
+          # to an Errno subclass. Keep host error numbers off the wire.
+          case Fiddle.last_error
+          when Errno::ENOENT::Errno then raise Errno::ENOENT
+          when Errno::ENOTDIR::Errno then raise Errno::ENOTDIR
+          else raise Errno::EACCES
+          end
+        end
+        file = IO.new(fd, "rb")
         file.close_on_exec = true
         stat = file.stat
         unless stat.directory? || stat.file?

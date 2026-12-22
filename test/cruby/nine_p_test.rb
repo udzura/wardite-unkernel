@@ -37,6 +37,12 @@ class NinePTest < Minitest::Test
     end
   end
 
+  def test_missing_child_returns_enoent_without_closing_the_share
+    assert_equal [7, 17, 2], walk("missing").unpack("@4CvV")
+    File.write(File.join(@dir, "new"), "ok")
+    assert_equal 111, walk("new").getbyte(4)
+  end
+
   def test_file_handle_survives_path_replacement
     path = File.join(@dir, "file")
     File.write(path, "first")

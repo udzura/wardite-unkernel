@@ -13,13 +13,14 @@ Dir.mktmpdir do |dir|
   File.binwrite(path, bytes)
   File.write(File.join(dir, "outside"), "private")
   File.symlink("../outside", File.join(root, "link"))
-  Wardite::Unkernel.boot(share: root) do |guest|
-    raise "listing" unless guest.exec("ls", "/mnt/host").stdout == "nested\n"
-    raise "read" unless guest.exec("cat", "/mnt/host/nested/sample").stdout == bytes
-    raise "followed a symlink" if guest.exec("cat", "/mnt/host/link", user: "0").success?
-    raise "write" if guest.exec("touch", "/mnt/host/file", user: "0").success?
+  target = ENV.fetch("SHARE_TARGET", "/mnt/host")
+  Wardite::Unkernel.boot(share: root, share_target: target) do |guest|
+    raise "listing" unless guest.exec("ls", target).stdout == "nested\n"
+    raise "read" unless guest.exec("cat", "#{target}/nested/sample").stdout == bytes
+    raise "followed a symlink" if guest.exec("cat", "#{target}/link", user: "0").success?
+    raise "write" if guest.exec("touch", "#{target}/file", user: "0").success?
     File.write(File.join(root, "new"), "live")
-    raise "live lookup" unless guest.exec("cat", "/mnt/host/new").stdout == "live"
+    raise "live lookup" unless guest.exec("cat", "#{target}/new").stdout == "live"
     puts "9P2000.L read-only share OK"
   end
 end
