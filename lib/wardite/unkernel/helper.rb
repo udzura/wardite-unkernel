@@ -11,7 +11,7 @@ module Wardite
     class Helper
       ROOT = File.expand_path("../../..", __dir__)
 
-      def initialize(name, dependency, *args, &receive)
+      def local_executable(name, dependency)
         source = File.join(ROOT, "native", "#{name}.c")
         executable = File.join(ROOT, "build", name)
         unless File.executable?(executable) && (!File.exist?(source) || File.mtime(executable) >= File.mtime(source))
@@ -28,6 +28,21 @@ module Wardite
           end
         end
 
+        executable
+      end
+      private :local_executable
+
+      def initialize(name, dependency, *args, executable: nil, &receive)
+        if executable.nil?
+          executable = local_executable(name, dependency)
+        else
+          # An embedded controller may have no native sources or writable
+          # build directory. Only run the helper selected by the caller.
+          executable = File.expand_path(executable)
+          unless File.file?(executable) && File.executable?(executable)
+            raise ArgumentError, "expected an executable #{name} at #{executable}"
+          end
+        end
         @socket, child = UNIXSocket.pair
         # A single string would be split or evaluated by the shell when
         # there are no arguments and the install path contains spaces.

@@ -193,6 +193,11 @@ A small helper uses libslirp 4.9 or newer to provide user-mode networking
 and DHCP. Responses wake Linux through IRQ 2. The first run compiles the
 helper with a C compiler and pkg-config. No TAP interface is required.
 
+Applications that bundle a prebuilt helper can pass
+`net: true, kwnet_path: "/path/to/kwnet"` to `Wardite::Unkernel.boot`.
+An explicit path skips source lookup and compilation. A missing or
+non-executable helper fails startup. The path alone does not enable networking.
+
 Networking defaults to off. Only enable it for a trusted guest. It can
 reach networks available to the host. The default `--net` (`net: true`)
 disables libslirp's host loopback alias. The Ruby option `net: :loopback`
