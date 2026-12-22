@@ -166,8 +166,9 @@ round trip larger than one credit window.
 ./run alpine --share ./docs --console
 ```
 
-`share: "/absolute/path"` is also available in the Ruby API. The controller
-runs `kwbox 9p host /mnt/host ro` as guest root over kwtty and serves
+`share: "/absolute/path"` is also available in the Ruby API. Pass an absolute
+`share_target:` to create and mount at a different guest directory. By default
+the controller runs `kwbox 9p host /mnt/host ro` as guest root over kwtty and serves
 9P2000.L on vsock port 564. In console mode wait for the mount message.
 The guest can read all ordinary files in this directory that the controller
 can open. Share only a directory intended for the guest. The server walks
@@ -175,7 +176,7 @@ one name at a time with `openat` and `O_NOFOLLOW`, omits symbolic links
 and special files, and rejects mutating requests. Guest caches can delay
 the visibility of host edits.
 
-This option uses CRuby's Fiddle and `Dir.for_fd`. Run `./script/test-share`
+This option uses Fiddle, IO and `Dir.for_fd`. Run `./script/test-share`
 to check a multi-packet read, live host additions and denied writes.
 
 ## Enable IPv4 networking

@@ -14,7 +14,7 @@ module Wardite
       attr_reader :display
 
       def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false,
-                     display: false, pointer: :auto, host_cursor: false,
+                     share_target: "/mnt/host", display: false, pointer: :auto, host_cursor: false,
                      kwemu_jit: false, xkb_cache: false, commands: false,
                      timeout: 600, log: File::NULL, host_command: nil, console_io: nil)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
@@ -31,6 +31,13 @@ module Wardite
         @kwemu_jit = kwemu_jit
         @data = data
         @share = share
+        if share
+          unless share_target.is_a?(String) && share_target.start_with?("/") &&
+                 !share_target.include?("\0") && (share_target.split("/", -1).drop(1) & ["", ".", ".."]).empty?
+            raise ArgumentError, "expected an absolute guest share directory"
+          end
+        end
+        @share_target = share_target
         @net = net
         @show_display = display
         @console = console || !console_io.nil?
@@ -75,9 +82,13 @@ module Wardite
           warn "[host] enabled XKB cache for Xorg :0" if @console
         end
         if @root
-          result = exec("/usr/bin/kwbox", "9p", "host", "/mnt/host", "ro", user: "0")
+          unless @share_target == "/mnt/host"
+            mkdir = exec("mkdir", "-p", @share_target, user: "0")
+            raise IOError, "creating guest share directory: #{mkdir.stderr}" unless mkdir.success?
+          end
+          result = exec("/usr/bin/kwbox", "9p", "host", @share_target, "ro", user: "0")
           raise IOError, "9p mount failed: #{result.stderr}" unless result.success?
-          warn "[host] mounted /mnt/host read-only" if @console
+          warn "[host] mounted #{@share_target} read-only" if @console
         end
         self
       rescue StandardError
