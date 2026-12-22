@@ -76,10 +76,41 @@ static slirp_ssize_t send_frame(const void *data, size_t size, void *unused) {
     return (slirp_ssize_t)size;
 }
 
+static int parse_port(const char *value) {
+    if (!*value || strspn(value, "0123456789") != strlen(value)) return -1;
+    long n = strtol(value, NULL, 10);
+    return n >= 1 && n <= 65535 ? (int)n : -1;
+}
+
+// Only forwarding clients expect this preamble. A zero acknowledges all
+// bindings; otherwise report the first failed host port before any frames.
+static int forward_ports(Slirp *net, struct in_addr guest, int argc, char **argv) {
+    if (argc == 0) return 1;
+    struct in_addr loopback = {.s_addr = htonl(INADDR_LOOPBACK)};
+    for (int i = 0; i < argc; i += 3) {
+        if (i + 2 >= argc || strcmp(argv[i], "--forward") != 0) return 0;
+        int from = parse_port(argv[i + 1]);
+        int to = parse_port(argv[i + 2]);
+        if (from < 0 || to < 0) return 0;
+        if (slirp_add_hostfwd(net, 0, loopback, from, guest, to) < 0) {
+            uint16_t failed = htons((uint16_t)from);
+            transfer(&failed, sizeof(failed), 1);
+            return 0;
+        }
+    }
+    uint16_t ready = 0;
+    return transfer(&ready, sizeof(ready), 1);
+}
+
 int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     SlirpConfig cfg = {.version = 6, .in_enabled = true};
-    cfg.disable_host_loopback = argc != 2 || strcmp(argv[1], "--loopback") != 0;
+    int first = 1;
+    cfg.disable_host_loopback = true;
+    if (argc > 1 && strcmp(argv[1], "--loopback") == 0) {
+        cfg.disable_host_loopback = false;
+        first++;
+    }
     inet_pton(AF_INET, "10.0.2.0", &cfg.vnetwork);
     inet_pton(AF_INET, "255.255.255.0", &cfg.vnetmask);
     inet_pton(AF_INET, "10.0.2.2", &cfg.vhost);
@@ -94,6 +125,10 @@ int main(int argc, char **argv) {
     };
     Slirp *net = slirp_new(&cfg, &callbacks, NULL);
     if (!net) return 1;
+    if (!forward_ports(net, cfg.vdhcp_start, argc - first, argv + first)) {
+        slirp_cleanup(net);
+        return 1;
+    }
     struct sockets sockets = {0};
     for (;;) {
         sockets.count = 0;

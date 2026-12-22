@@ -1,0 +1,34 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "socket"
+require "timeout"
+require_relative "../lib/wardite/unkernel"
+
+# Use ephemeral loopback ports. No external server or DNS is required.
+TCPServer.open("127.0.0.1", 0) do |occupied|
+  busy = occupied.local_address.ip_port
+  port = TCPServer.open("127.0.0.1", 0) { |server| server.local_address.ip_port }
+  begin
+    Wardite::Unkernel.boot(net: true, forwards: {port => 9000, busy => 9001}) do
+      raise "ignored occupied port"
+    end
+  rescue IOError => e
+    raise unless e.message.include?("127.0.0.1:#{busy}")
+  end
+  Wardite::Unkernel.boot(net: true, forwards: {port => 9000}) do |linux|
+    echo = Thread.new { linux.exec("nc", "-l", "-p", "9000", "-e", "/bin/cat", timeout: 40) }
+    Timeout.timeout(30) do
+      until linux.exec("netstat", "-lnt").stdout.include?(":9000 ")
+        raise "guest listener exited" unless echo.alive?
+        sleep 0.1
+      end
+      TCPSocket.open("127.0.0.1", port) do |client|
+        client.write("hello\n")
+        raise "missing reply" unless client.gets == "hello\n"
+      end
+      raise "echo failed" unless echo.value.success?
+    end
+  end
+  TCPServer.open("127.0.0.1", port) { puts "TCP loopback, bind failure and listener cleanup OK" }
+end
