@@ -199,7 +199,14 @@ disables libslirp's host loopback alias. The Ruby option `net: :loopback`
 also exposes host loopback services through 10.0.2.2. The integration
 test `./script/test-net` uses this option with a temporary HTTP server
 on 127.0.0.1 and checks DHCP, the DNS configuration and HTTP over TCP.
-It does not need a public endpoint. IPv6 and inbound forwarding are out of scope.
+It does not need a public endpoint. IPv6 is out of scope.
+
+The Ruby API accepts `net: true, forwards: { 8080 => 80 }` to accept TCP
+connections at 127.0.0.1:8080 and pass them to the guest DHCP address
+on port 80. Multiple ports are allowed. A bind failure aborts startup and
+releases all listeners. This does not enable the host loopback alias for
+outbound guest traffic. Forwarding is off by default. Run `./script/test-forward`
+to check a guest echo server, a conflicting port and teardown.
 
 ## Display and input
 

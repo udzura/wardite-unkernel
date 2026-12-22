@@ -14,7 +14,7 @@ module Wardite
       attr_reader :display
 
       def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false,
-                     share_target: "/mnt/host", display: false, pointer: :auto, host_cursor: false,
+                     share_target: "/mnt/host", forwards: {}, display: false, pointer: :auto, host_cursor: false,
                      kwemu_jit: false, xkb_cache: false, commands: false,
                      timeout: 600, log: File::NULL, host_command: nil, console_io: nil)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
@@ -39,6 +39,13 @@ module Wardite
         end
         @share_target = share_target
         @net = net
+        unless forwards.is_a?(Hash) && forwards.all? { |host, guest_port|
+          [host, guest_port].all? { |port| port.is_a?(Integer) && port.between?(1, 65_535) }
+        }
+          raise ArgumentError, "expected TCP port mappings from host to guest"
+        end
+        raise ArgumentError, "TCP forwarding requires networking" if !net && !forwards.empty?
+        @forwards = forwards.dup
         @show_display = display
         @console = console || !console_io.nil?
         @console_io = console_io
@@ -64,7 +71,7 @@ module Wardite
         end
         @thread = Thread.new { run }
         unless @ready.pop(timeout: @timeout)
-          stop
+          stop unless @ready.closed?
           @thread.value
           raise IOError, "guest failed to reach the shell with kwvsock"
         end
@@ -163,6 +170,7 @@ module Wardite
           require_relative "kwnet"
           features << "net"
           args = @net == :loopback ? ["--loopback"] : []
+          @forwards.each { |host, guest| args.push("--forward", host.to_s, guest.to_s) }
           @network = Helper.new("kwnet", "slirp >= 4.9", *args) do |frame|
             deliver("N", frame) if @replies && @replies.size < 256
           end

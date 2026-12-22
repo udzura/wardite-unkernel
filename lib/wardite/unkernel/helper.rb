@@ -7,8 +7,7 @@ require "fileutils"
 
 module Wardite
   module Unkernel
-    # Native devices are optional. Each communicates with one private
-    # socket, never a public listening port.
+    # Each native device exchanges frames with us on one private socket.
     class Helper
       ROOT = File.expand_path("../../..", __dir__)
 
@@ -34,6 +33,13 @@ module Wardite
         # there are no arguments and the install path contains spaces.
         @pid = Process.spawn([executable, name], *args, in: child)
         child.close
+        if name == "kwnet" && args.include?("--forward")
+          raise IOError, "kwnet setup timed out" unless IO.select([@socket], nil, nil, 10)
+          reply = @socket.read(2)
+          raise IOError, "kwnet closed before binding TCP ports" unless reply&.bytesize == 2
+          port = reply.unpack1("n")
+          raise IOError, "cannot bind TCP port 127.0.0.1:#{port}" unless port.zero?
+        end
         @receiver = Thread.new do
           while (head = @socket.read(2))
             size = head.unpack1("n")
@@ -44,6 +50,18 @@ module Wardite
         rescue IOError, Errno::ECONNRESET
           # Closing the session interrupts read.
         end
+      rescue StandardError
+        child&.close
+        @socket&.close
+        if @pid
+          begin
+            Process.kill("TERM", @pid)
+          rescue Errno::ESRCH
+            # Already exited.
+          end
+          Process.wait(@pid)
+        end
+        raise
       end
 
       def write(bytes)
