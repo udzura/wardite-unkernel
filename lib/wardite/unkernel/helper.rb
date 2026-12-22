@@ -15,7 +15,7 @@ module Wardite
       def initialize(name, dependency, *args, &receive)
         source = File.join(ROOT, "native", "#{name}.c")
         executable = File.join(ROOT, "build", name)
-        unless File.executable?(executable) && File.mtime(executable) >= File.mtime(source)
+        unless File.executable?(executable) && (!File.exist?(source) || File.mtime(executable) >= File.mtime(source))
           flags, status = Open3.capture2("pkg-config", "--cflags", "--libs", dependency)
           raise "missing #{dependency} for #{name}" unless status.success?
           FileUtils.mkdir_p(File.dirname(executable))
@@ -30,7 +30,9 @@ module Wardite
         end
 
         @socket, child = UNIXSocket.pair
-        @pid = Process.spawn(executable, *args, in: child)
+        # A single string would be split or evaluated by the shell when
+        # there are no arguments and the install path contains spaces.
+        @pid = Process.spawn([executable, name], *args, in: child)
         child.close
         @receiver = Thread.new do
           while (head = @socket.read(2))
