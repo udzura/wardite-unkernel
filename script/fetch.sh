@@ -37,8 +37,8 @@ unpack_gem() (
   mv "$tmp" "$target"
 )
 
-# Wardite 1.5.0-rc1, also used by spin.toml.
-wardite_rev=9cae8e6f98b6186cfe6f6a8df5fcc62f3eb77c16
+# Wardite 1.5.0-rc2, also used by spin.toml.
+wardite_rev=7e8e6dc81d2eed3fbb6bccbfcbaa0f464c418c8b
 # spin scans the project for .rbs sidecars. Keep downloaded sources,
 # including the compiler's intentionally invalid test fixtures, out of it.
 wardite=build/.toolchain/wardite-$wardite_rev
@@ -46,7 +46,7 @@ fetch_wardite() (
   set -eu
   mkdir -p build/.toolchain
   if [ -d "$wardite" ]; then exit; fi
-  fetch_file "$wardite.tar.gz" f20e2680323446797d25bcdb6a3f9cd08f2b44be220a284f3703dbe10fa4fef3 \
+  fetch_file "$wardite.tar.gz" ba795ec1845bd45263436dc9748993b540965e5dfc3ce8f9ccb4888435c0e75d \
     "https://codeload.github.com/udzura/wardite/tar.gz/$wardite_rev"
   tmp=$(mktemp -d build/wardite.XXXXXXXX)
   trap 'rm -rf "$tmp"' EXIT

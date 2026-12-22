@@ -2,11 +2,11 @@
 
 ## spin からホストを利用する
 
-0.2.0 は [Spinel 2fd3bb6c2](https://github.com/matz/spinel/tree/2fd3bb6c2de760604359e48ec71d78b7be4b95f2) で検証した。アプリケーションの `spin.toml` で Git タグを指定する。
+0.3.0 は [Spinel 2fd3bb6c2](https://github.com/matz/spinel/tree/2fd3bb6c2de760604359e48ec71d78b7be4b95f2) で検証した。アプリケーションの `spin.toml` で Git タグを指定する。
 
 ```toml
 [dependencies]
-wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref = "v0.2.0" }
+wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref = "v0.3.0" }
 ```
 
 `require "wardite-unkernel"` で [Wardite::Unkernel::Host](../lib/wardite/unkernel/host.rb) をロードする。読み込み時には起動しない。`Host.new` でゲストごとにホストを作り、`boot(wasm_path)` で終了コードを受け取れる。Alpine は `alpine_path:`、プロンプトに送る初期入力は `input:` で指定する。[組み込み用の最小例](../README.md#use-the-host-from-a-spin-package) と `./script/test-embed` を参照。
@@ -15,7 +15,7 @@ wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref
 
 ## 拡張ホストでの検証
 
-[Wardite v1.5.0-rc1](https://github.com/udzura/wardite/tree/v1.5.0-rc1) に固定し、カーネルの import と起動用セクションをロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
+[Wardite v1.5.0-rc2](https://github.com/udzura/wardite/tree/v1.5.0-rc2) に固定し、カーネルの import と起動用セクションをロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
 
 | 再現コマンド | Spinel 版で確認した内容 |
 |---|---|
