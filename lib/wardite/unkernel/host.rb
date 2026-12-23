@@ -4,6 +4,7 @@
 require "wardite"
 require_relative "version"
 require_relative "devices"
+require_relative "machine_state"
 require_relative "kwemu"
 require "wardite/efflorescence/wasi" unless RUBY_ENGINE == "spinel"
 
@@ -11,11 +12,15 @@ module Wardite
   module Unkernel
     # One CPU and one guest per Host. Boot returns the guest exit status.
     class Host
+      attr_reader :pending
+
       # @rbs @devices: DeviceLink?
       def initialize(alpine_path: "", console: true, input: "", devices: "", commands: false,
                      kwemu_jit: false, verbose: false)
         @features = devices.split(",")
         raise ArgumentError, "commands require the vsock device" if commands && !@features.include?("vsock")
+        @state = MachineState.new
+        @restoring = @features.include?("restore")
         @verbose = verbose
         @started = false
         @finished = false
@@ -72,7 +77,7 @@ module Wardite
       # @rbs vm: Wardite::Efflorescence::VM
       def run(vm)
         parked = {} #: Hash[Integer, Wardite::Efflorescence::Task]
-        current = vm.task("_start", [])
+        current = vm.task(@restoring ? "kw_resume" : "_start", [])
         loop do
           current.resume
           break if @finished
@@ -218,6 +223,21 @@ module Wardite
         word = ins.exports["wasm_host_irqs"]
         raise "no host IRQ word" unless word.is_a?(Wardite::Global)
         link.irq = word.value.value.to_i
+        return unless @commands
+        banner = ins.exports["linux_banner"]
+        m = ins.store.memories.fetch(0)
+        if banner.is_a?(Wardite::Global)
+          name = m.read_bytes(banner.value.value.to_i, 512).split("\0").first.to_s
+          @state.configure(name, @disk.bytesize, link.size, @features.include?("net"))
+        end
+        return unless @restoring
+        input = IO.new(5, "rb")
+        @state.restore(input, m, link.irq)
+        input.close
+        @pending = @state.pending
+        @ready = true
+        link.send_frame("S", @state.vsock)
+        link.send_frame("R", "".b)
       end
 
       def yield_once
@@ -272,7 +292,7 @@ module Wardite
         end
         host = self
         env = Wardite::HashModule.new({})
-        env.memories[:memory] = Wardite::Memory.new(2048, 2048)
+        env.memories[:memory] = Wardite::Memory.new(MachineState::PAGES, MachineState::PAGES)
         uk = Wardite::HashModule.new({})
         info.function_imports.each do |mod, name, params, results|
           next unless mod == "unkernel"
@@ -280,6 +300,10 @@ module Wardite
         end
         link = @devices
         display = features.include?("display")
+        state = @state
+        uk.register_function(:wasm_snapshot_point, -> (s, a) {
+          link ? state.capture(s.memories.fetch(0), link, a, host.pending) : -19
+        })
         uk.register_function(:wasm_switch_to, -> (s, a) {
           link.scheduling_point(s.memories.fetch(0)) if link && display
           host.switch_to(a)
@@ -335,7 +359,8 @@ module Wardite
 
         if link && features.include?("vsock")
           uk.register_function(:wasm_driver_vsock_init, -> (_s, a) {
-            link.send_frame("S", [a[0].value.to_i, a[1].value.to_i].pack("V2"))
+            state.vsock = [a[0].value.to_i, a[1].value.to_i].pack("V2")
+            link.send_frame("S", state.vsock)
             0
           })
           uk.register_function(:wasm_driver_vsock_send, -> (s, a) {
@@ -358,8 +383,14 @@ module Wardite
         if link
           # Every kernel slice reads the clock before checking wasm_host_irqs.
           wasi.override(:clock_time_get, -> (s, a) {
-            link.pump(s.memories.fetch(0))
-            wasi.clock_time_get(s, a)
+            m = s.memories.fetch(0)
+            link.pump(m)
+            if a[0].value.to_i == 1
+              m.write_bytes(a[2].value.to_i, [state.monotonic].pack("Q<"))
+              0
+            else
+              wasi.clock_time_get(s, a)
+            end
           })
         end
         wasi.override(:sched_yield, -> (s, _a) {

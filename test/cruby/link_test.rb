@@ -33,6 +33,15 @@ class LinkTest < Minitest::Test
     [@requests, @responses, @link.instance_variable_get(:@reader), @link.instance_variable_get(:@writer)].each(&:close)
   end
 
+  def test_snapshot_request_preserves_other_interrupts
+    @mem.write_bytes(256, [4].pack("V"))
+    @responses.write(["Q", 4, 99].pack("aVV"))
+    assert @link.pump(@mem)
+    assert_equal [99].pack("V"), @link.snapshot_id
+    assert_equal 260, @mem.read_u32(256)
+    refute @link.disk_busy?
+  end
+
   def test_flush_ignores_unused_sector
     @mem.write_bytes(16, [1, 2, -1, 0, 0].pack("VVQ<Q<V"))
     assert_equal 1, @link.submit(@mem, 16)

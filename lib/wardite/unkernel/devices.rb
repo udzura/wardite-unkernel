@@ -7,7 +7,7 @@ module Wardite
     # on fd 0/1. A frame is a one-byte tag, a u32le length and binary data.
     class DeviceLink
       attr_reader :size, :reader, :frame_pending
-      attr_accessor :irq
+      attr_accessor :irq, :snapshot_id
 
       # @rbs @pending: Hash[Integer, Array[Integer]]
       # @rbs @done: Array[Integer]
@@ -15,6 +15,7 @@ module Wardite
         @pending = {}
         @done = []
         @irq = 0
+        @snapshot_id = "".b
         @buffer = "".b
         @vsock = [] #: Array[String]
         @network = [] #: Array[String]
@@ -173,6 +174,10 @@ module Wardite
         packet.bytesize
       end
 
+      def disk_busy?
+        !@pending.empty? || !@done.empty?
+      end
+
       def reap
         @done.shift || 0
       end
@@ -240,6 +245,13 @@ module Wardite
           when 86 # V
             @vsock << body
             raise_irq(m, 6)
+          when 81 # Q, request a restartable kernel snapshot
+            if @snapshot_id.empty? && body.bytesize == 4
+              @snapshot_id = body
+              raise_irq(m, 8)
+            else
+              send_frame("T", body + "snapshot already pending")
+            end
           when 66 # B
             complete(m, body)
           else
