@@ -37,6 +37,31 @@ module Wardite
         @lock.synchronize { @listeners[port] = factory }
       end
 
+      def snapshot_service(port)
+        @lock.synchronize do
+          matches = @streams.values.select { |stream| stream.local == port }
+          stream = matches.first
+          unless matches.size == 1 && stream.connected && stream.pending.empty?
+            raise IOError, "shared service not ready for snapshot"
+          end
+          {"remote" => stream.remote, "sent" => stream.sent, "consumed" => stream.consumed,
+           "advertised" => stream.advertised, "service" => stream.service.snapshot}
+        end
+      end
+
+      def restore_service(port, state)
+        @lock.synchronize do
+          remote = state.fetch("remote")
+          stream = Stream.new(port, remote, @listeners.fetch(port).call)
+          stream.sent = state.fetch("sent")
+          stream.consumed = state.fetch("consumed")
+          stream.advertised = state.fetch("advertised")
+          stream.service.restore(state.fetch("service"))
+          stream.connected = true
+          @streams[[port, remote]] = stream
+        end
+      end
+
       def connect(port, service)
         @lock.synchronize do
           raise IOError, "guest has exited" if @closed

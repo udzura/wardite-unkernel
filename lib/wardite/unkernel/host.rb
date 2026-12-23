@@ -372,7 +372,12 @@ module Wardite
           uk.register_function(:wasm_driver_vsock_recv, -> (s, a) {
             link.vsock_receive(s.memories.fetch(0), a[0].value.to_i, a[1].value.to_i)
           })
-          uk.register_function(:wasm_driver_vsock_keep, -> (_s, _a) { 0 })
+          # Keep only the read-only 9P stream reconstructed by the controller.
+          # Normal kwtty commands reconnect through the guest listener.
+          share_port = @restoring ? ENV["WARDITE_UNKERNEL_SHARE_PORT"].to_s.to_i : 0
+          uk.register_function(:wasm_driver_vsock_keep, -> (_s, a) {
+            share_port > 0 && a[0].value.to_i == share_port && a[1].value.to_i == 564 ? 1 : 0
+          })
         end
 
         wasi = Wardite::WasiSnapshotPreview1.new(argv: ["vmlinux", cmd])

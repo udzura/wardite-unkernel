@@ -43,6 +43,28 @@ class NinePTest < Minitest::Test
     assert_equal 111, walk("new").getbyte(4)
   end
 
+  def test_restore_reopens_the_same_fid_and_rejects_a_replacement
+    path = File.join(@dir, "file")
+    File.write(path, "first")
+    assert_equal 111, walk("file").getbyte(4)
+    state = @server.snapshot
+    @server.close(:exit)
+    @server.restore(state)
+    assert_equal "first", send_message(116, [2, 0, 5].pack("VQ<V")).byteslice(11..)
+    @server.close(:exit)
+    File.rename(path, path + ".old")
+    File.write(path, "second")
+    assert_raises(IOError) { @server.restore(state) }
+    assert_empty @server.snapshot.fetch("handles")
+    state.fetch("handles").last.last.replace([[".."].pack("m0")])
+    assert_raises(Errno::EACCES) { @server.restore(state) }
+  end
+
+  def test_incomplete_message_prevents_snapshot
+    @server.feed("x")
+    assert_raises(IOError) { @server.snapshot }
+  end
+
   def test_file_handle_survives_path_replacement
     path = File.join(@dir, "file")
     File.write(path, "first")

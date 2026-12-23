@@ -81,7 +81,10 @@ restore. Omit `data:` on both sides for a memory-only guest. Use the same
 guest, kernel, root image and networking mode. Host port forwards can
 change. External connections need to reconnect. The Linux park operation
 can refuse a busy task or outstanding I/O. Retry after it settles.
-Display and 9P sessions cannot be saved.
+For a read-only 9P share, pass the same host directory and guest target.
+The controller reopens saved handles beneath that root and checks device
+and inode numbers. Host files remain live, so changing their contents is
+visible outside the snapshot. Display sessions cannot be saved.
 
 The private directory holds `manifest.json`, `memory.bin` and, when
 persistent, sparse extents in `disk.bin`. This local format contains RAM
