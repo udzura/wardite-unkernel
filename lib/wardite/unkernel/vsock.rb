@@ -5,6 +5,8 @@ module Wardite
     # Stream transport for kwvsock. Each service consumes its input before
     # returning, so fwd_cnt can be advanced without buffering another window.
     class Vsock
+      class InFlight < IOError; end
+
       HEADER = "Q<Q<V3v2V3"
       WINDOW = 256 * 1024
       MASK = 0xffff_ffff
@@ -20,6 +22,17 @@ module Wardite
           @pending = +"".b
           @connected = false
         end
+
+        def counters
+          {"sent" => sent, "consumed" => consumed, "advertised" => advertised}
+        end
+
+        def resume(state)
+          @sent = state.fetch("sent")
+          @consumed = state.fetch("consumed")
+          @advertised = state.fetch("advertised")
+          @connected = true
+        end
       end
 
       def initialize(cid, max, &send_packet)
@@ -27,6 +40,7 @@ module Wardite
         @payload = [max - 44, 16_384].min
         @send_packet = send_packet
         @next_port = 49152
+        @packets = 0
         @streams = {}
         @listeners = {}
         @lock = Mutex.new
@@ -37,6 +51,33 @@ module Wardite
         @lock.synchronize { @listeners[port] = factory }
       end
 
+      # Both ends count host-to-guest packets from zero at each boot.
+      # Reject a cut with data still in the writer queue, pipe or IRQ queue.
+      def snapshot_commands(received)
+        @lock.synchronize do
+          raise InFlight, "vsock I/O in flight, retry snapshot" unless received == @packets
+          @streams.values.filter_map do |stream|
+            next unless stream.remote == Tty::PORT && stream.local >= 49152
+            unless stream.connected && stream.pending.empty? && stream.service.input_sent?
+              raise IOError, "command input in flight, retry snapshot"
+            end
+            stream.counters.merge("local" => stream.local)
+          end
+        end
+      end
+
+      def restore_commands(commands)
+        @lock.synchronize do
+          commands.each do |state|
+            local = state.fetch("local")
+            stream = Stream.new(local, Tty::PORT, Tty::Drain.new)
+            stream.resume(state)
+            @streams[[local, Tty::PORT]] = stream
+            @next_port = [@next_port, local + 1].max
+          end
+        end
+      end
+
       def snapshot_service(port)
         @lock.synchronize do
           matches = @streams.values.select { |stream| stream.local == port }
@@ -44,8 +85,7 @@ module Wardite
           unless matches.size == 1 && stream.connected && stream.pending.empty?
             raise IOError, "shared service not ready for snapshot"
           end
-          {"remote" => stream.remote, "sent" => stream.sent, "consumed" => stream.consumed,
-           "advertised" => stream.advertised, "service" => stream.service.snapshot}
+          stream.counters.merge("remote" => stream.remote, "service" => stream.service.snapshot)
         end
       end
 
@@ -53,11 +93,8 @@ module Wardite
         @lock.synchronize do
           remote = state.fetch("remote")
           stream = Stream.new(port, remote, @listeners.fetch(port).call)
-          stream.sent = state.fetch("sent")
-          stream.consumed = state.fetch("consumed")
-          stream.advertised = state.fetch("advertised")
+          stream.resume(state)
           stream.service.restore(state.fetch("service"))
-          stream.connected = true
           @streams[[port, remote]] = stream
         end
       end
@@ -149,6 +186,7 @@ module Wardite
         stream.advertised = stream.consumed
         header = [2, 3, stream.local, stream.remote, bytes.bytesize, 1, op, 0, WINDOW, stream.consumed]
         @send_packet.call(header.pack(HEADER) + bytes)
+        @packets = (@packets + 1) & MASK
       end
     end
   end

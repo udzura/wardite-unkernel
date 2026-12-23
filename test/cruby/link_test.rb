@@ -42,6 +42,18 @@ class LinkTest < Minitest::Test
     refute @link.disk_busy?
   end
 
+  def test_snapshot_waits_for_earlier_vsock_packets
+    @responses.write(["V", 1, "x", "V", 1, "y", "Q", 4, 7].pack("aVaaVaaVV"))
+    assert @link.pump(@mem)
+    assert_equal 64, @mem.read_u32(256)
+    @mem.write_bytes(256, [0].pack("V"))
+    assert_equal 1, @link.vsock_receive(@mem, 64, 1)
+    assert_equal 0, @mem.read_u32(256)
+    assert_equal 1, @link.vsock_receive(@mem, 64, 1)
+    assert_equal 256, @mem.read_u32(256)
+    assert_equal 2, @link.vsock_packets
+  end
+
   def test_flush_ignores_unused_sector
     @mem.write_bytes(16, [1, 2, -1, 0, 0].pack("VVQ<Q<V"))
     assert_equal 1, @link.submit(@mem, 16)

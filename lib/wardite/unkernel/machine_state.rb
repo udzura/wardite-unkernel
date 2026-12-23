@@ -67,7 +67,9 @@ module Wardite
           link.send_frame("C", id + [i].pack("V") + buf) unless buf == empty
         end
         link.send_frame("C", id + [PAGES].pack("V"))
-        link.send_frame("T", id)
+        # Verify every vsock packet sent by the controller was already
+        # consumed at the memory cut before keeping any stream alive.
+        link.send_frame("W", id + [link.vsock_packets].pack("V"))
         0
       end
 

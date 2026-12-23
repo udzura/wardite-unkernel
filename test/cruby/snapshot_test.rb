@@ -79,6 +79,31 @@ class SnapshotTest < Minitest::Test
     [source, a, b].compact.each(&:close)
   end
 
+  def test_retries_only_a_mismatched_packet_count_and_discards_failed_cuts
+    session = Session.new(commands: true, timeout: 2)
+    session.handle("S", [3, 32448].pack("V2"))
+    requests = Queue.new
+    session.instance_variable_set(:@replies, requests)
+    worker = Thread.new do
+      while (request = requests.pop)
+        id = request.byteslice(5, 4)
+        sequence = id.unpack1("V")
+        session.handle("C", id + "cut-#{sequence}")
+        # Only the second attempt agrees with the controller.
+        session.handle("W", id + [sequence == 2 ? 0 : 1].pack("V"))
+      end
+    end
+    session.instance_variable_set(:@thread, worker)
+    assert_equal @path, session.snapshot(@path)
+    assert_equal "cut-2", Snapshot.new(@path).memory(&:read)
+    assert_raises(Wardite::Unkernel::Vsock::InFlight) { session.snapshot("#{@path}-busy") }
+    assert_equal ["ready"], Dir.children(@dir)
+    assert_equal 5, session.instance_variable_get(:@sequence)
+  ensure
+    requests&.close
+    worker&.value
+  end
+
   def test_rejects_bad_extents_without_leaving_a_disk
     header = ["WKDATA01", 4096].pack("a8Q<")
     path = File.join(@dir, "disk")

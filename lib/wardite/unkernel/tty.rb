@@ -25,6 +25,15 @@ module Wardite
         @events = Queue.new
       end
 
+      # An inherited command keeps its guest pipes open without replaying
+      # input or sending a second copy of its output to the original client.
+      class Drain
+        def feed(_bytes) = "".b
+        def close(_reason) = nil
+        def input_sent? = true
+      end
+
+      def input_sent? = @input.nil?
       def open = @request
 
       def feed(bytes)

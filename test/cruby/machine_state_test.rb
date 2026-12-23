@@ -19,6 +19,7 @@ class MachineStateTest < Minitest::Test
     end
 
     def disk_busy? = @busy
+    def vsock_packets = 42
     def send_frame(tag, bytes) = @frames << [tag, bytes]
   end
 
@@ -45,9 +46,9 @@ class MachineStateTest < Minitest::Test
 
   def image
     assert_equal 0, @state.capture(@m, @link, @args, "key")
-    assert_equal %w[C C C T], @link.frames.map(&:first)
-    assert_equal "1234", @link.frames.last.last
-    @link.frames.map { |_, data| data.delete_prefix("1234") }.join
+    assert_equal %w[C C C W], @link.frames.map(&:first)
+    assert_equal "1234" + [42].pack("V"), @link.frames.last.last
+    @link.frames.first(3).map { |_, data| data.delete_prefix("1234") }.join
   end
 
   def test_round_trip_skips_free_pages_and_zero_fills_holes

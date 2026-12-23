@@ -124,8 +124,22 @@ module Wardite
       # Snapshot a live session. An ID keeps late packets from a timed-out
       # request out of any subsequent capture.
       def snapshot(path, metadata: {}, timeout: @timeout)
-        devices = snapshot_devices
-        Snapshot.create(path, devices, metadata) do |memory, disk, services|
+        # An EXIT can wake exec just before its final RESET passes through
+        # the device pipe. Discard that cut and ask again behind the queued
+        # packets. Never publish a mismatched stream or extend the deadline.
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+        attempts = 0
+        begin
+          attempts += 1
+          capture_once(path, metadata, deadline)
+        rescue Vsock::InFlight
+          retry if attempts < 3 && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+          raise
+        end
+      end
+
+      def capture_once(path, metadata, deadline)
+        Snapshot.create(path, snapshot_devices, metadata) do |memory, disk, services|
           done = Queue.new
           begin
             @snapshot_lock.synchronize do
@@ -135,7 +149,8 @@ module Wardite
               @capture = {id: id, memory: memory, disk: disk, services: services, done: done}
               deliver("Q", id)
             end
-            result = done.pop(timeout: timeout)
+            remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            result = done.pop(timeout: [remaining, 0].max)
             raise result if result.is_a?(Exception)
             raise Timeout::Error, "snapshot timed out" unless result
           ensure
@@ -150,7 +165,7 @@ module Wardite
         devices["share"] = [File.expand_path(@share), @share_target] if @share
         devices
       end
-      private :snapshot_devices
+      private :snapshot_devices, :capture_once
 
       def alive?
         @thread && @thread.alive?
@@ -229,6 +244,8 @@ module Wardite
         features << "restore" if @restore
         env = { "WARDITE_UNKERNEL_DEVICES" => features.join(","),
                 "WARDITE_UNKERNEL_EXEC" => @commands ? "1" : nil }
+        commands = @restore ? @restore.services.fetch("commands", []) : []
+        env["WARDITE_UNKERNEL_TTY_PORTS"] = commands.map { |state| state.fetch("local") }.join(",")
         if @restore && @root
           env["WARDITE_UNKERNEL_SHARE_PORT"] = @restore.services.fetch("9p").fetch("remote").to_s
         else
@@ -307,7 +324,8 @@ module Wardite
             request[:memory].write(bytes)
             return
           end
-          raise IOError, bytes unless bytes.empty?
+          raise IOError, bytes if tag == "T"
+          request[:services]["commands"] = @vsock.snapshot_commands(bytes.unpack1("V"))
           request[:services]["9p"] = @vsock.snapshot_service(NineP::PORT) if @root
           # No subsequent guest write can reach Disk until this returns.
           if @disk
@@ -341,7 +359,7 @@ module Wardite
             @display = Display.new(pointer: @pointer) { |type, bytes| deliver(type, bytes) }
           end
           @out.write([@disk ? @disk.size : 0].pack("Q<"))
-        when "C", "T" then capture_frame(tag, body)
+        when "C", "T", "W" then capture_frame(tag, body)
         when "A" then @display.attach(body)
         when "M" then @display.mask = body.unpack1("V")
         when "F" then @display.show(body)
@@ -350,6 +368,7 @@ module Wardite
           Kwnet.transmit(body) { |frame| @network.write(frame) }
         when "S"
           @vsock = Vsock.new(*body.unpack("V2")) { |packet| deliver("V", packet) }
+          @vsock.restore_commands(@restore.services.fetch("commands", [])) if @restore
           if @root
             @vsock.listen(NineP::PORT) { NineP.new(@root) }
             @vsock.restore_service(NineP::PORT, @restore.services.fetch("9p")) if @restore
