@@ -79,7 +79,11 @@ end
 Use a new directory name for each save and a new disk path for every
 restore. Omit `data:` on both sides for a memory-only guest. Use the same
 guest, kernel, root image and networking mode. Host port forwards can
-change. External connections need to reconnect. The Linux park operation
+change. External connections need to reconnect. An active kwtty command
+can be saved once its input has reached the guest. Only the source sends
+output and exit status to the original client. Restores drain those pipes
+so the command can continue and write results inside the guest.
+The Linux park operation
 can refuse a busy task or outstanding I/O. Retry after it settles.
 For a read-only 9P share, pass the same host directory and guest target.
 The controller reopens saved handles beneath that root and checks device

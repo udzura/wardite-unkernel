@@ -229,6 +229,8 @@ module Wardite
         features << "restore" if @restore
         env = { "WARDITE_UNKERNEL_DEVICES" => features.join(","),
                 "WARDITE_UNKERNEL_EXEC" => @commands ? "1" : nil }
+        commands = @restore ? @restore.services.fetch("commands", []) : []
+        env["WARDITE_UNKERNEL_TTY_PORTS"] = commands.map { |state| state.fetch("local") }.join(",")
         if @restore && @root
           env["WARDITE_UNKERNEL_SHARE_PORT"] = @restore.services.fetch("9p").fetch("remote").to_s
         else
@@ -307,7 +309,8 @@ module Wardite
             request[:memory].write(bytes)
             return
           end
-          raise IOError, bytes unless bytes.empty?
+          raise IOError, bytes if tag == "T"
+          request[:services]["commands"] = @vsock.snapshot_commands(bytes.unpack1("V"))
           request[:services]["9p"] = @vsock.snapshot_service(NineP::PORT) if @root
           # No subsequent guest write can reach Disk until this returns.
           if @disk
@@ -341,7 +344,7 @@ module Wardite
             @display = Display.new(pointer: @pointer) { |type, bytes| deliver(type, bytes) }
           end
           @out.write([@disk ? @disk.size : 0].pack("Q<"))
-        when "C", "T" then capture_frame(tag, body)
+        when "C", "T", "W" then capture_frame(tag, body)
         when "A" then @display.attach(body)
         when "M" then @display.mask = body.unpack1("V")
         when "F" then @display.show(body)
@@ -350,6 +353,7 @@ module Wardite
           Kwnet.transmit(body) { |frame| @network.write(frame) }
         when "S"
           @vsock = Vsock.new(*body.unpack("V2")) { |packet| deliver("V", packet) }
+          @vsock.restore_commands(@restore.services.fetch("commands", [])) if @restore
           if @root
             @vsock.listen(NineP::PORT) { NineP.new(@root) }
             @vsock.restore_service(NineP::PORT, @restore.services.fetch("9p")) if @restore

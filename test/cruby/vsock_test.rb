@@ -55,6 +55,29 @@ class VsockTest < Minitest::Test
     assert_equal bytes.bytesize, @sent.last.unpack(Vsock::HEADER).last
   end
 
+  def test_keep_only_started_commands_and_grant_credit_to_inherited_output
+    assert_raises(IOError) { @host.snapshot_commands(@sent.size) }
+    deliver(Vsock::RESPONSE)
+    assert_raises(IOError) { @host.snapshot_commands(@sent.size) }
+    opened = [1, 1, 14, 1, 5, 100, -1].pack("CCvvV3")
+    deliver(Vsock::DATA, opened)
+    assert_raises(IOError) { @host.snapshot_commands(@sent.size - 1) }
+    commands = @host.snapshot_commands(@sent.size)
+    assert_equal [@stream.local], commands.map { |s| s["local"] }
+
+    @sent.clear
+    @host = Vsock.new(3, 256) { |packet| @sent << packet }
+    @host.restore_commands(commands)
+    deliver(Vsock::DATA, "x" * 100, window: 128)
+    credit = @sent.last.unpack(Vsock::HEADER)
+    assert_equal Vsock::CREDIT, credit[6]
+    assert_equal opened.bytesize + 100, credit.last
+    assert_equal commands.first["local"], @host.snapshot_commands(1).first["local"]
+    deliver(Vsock::RESET)
+    assert_empty @host.snapshot_commands(1)
+    refute_equal @stream.local, @host.connect(Tty::PORT, @tty).local
+  end
+
   def test_refusal_before_connect
     deliver(Vsock::RESET)
     assert_equal :refused, @tty.events.pop(true)

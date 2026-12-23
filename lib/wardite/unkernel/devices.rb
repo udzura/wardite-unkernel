@@ -6,7 +6,7 @@ module Wardite
     # Dedicated pipes to the optional Ruby device process. The terminal stays
     # on fd 0/1. A frame is a one-byte tag, a u32le length and binary data.
     class DeviceLink
-      attr_reader :size, :reader, :frame_pending
+      attr_reader :size, :reader, :frame_pending, :vsock_packets
       attr_accessor :irq, :snapshot_id
 
       # @rbs @pending: Hash[Integer, Array[Integer]]
@@ -16,6 +16,7 @@ module Wardite
         @done = []
         @irq = 0
         @snapshot_id = "".b
+        @vsock_packets = 0
         @buffer = "".b
         @vsock = [] #: Array[String]
         @network = [] #: Array[String]
@@ -170,6 +171,7 @@ module Wardite
       def vsock_receive(m, addr, max)
         packet = @vsock.shift
         return 0 unless packet
+        @vsock_packets = (@vsock_packets + 1) & 0xffff_ffff
         m.write_bytes(addr, packet.byteslice(0, max).to_s) if addr != 0
         packet.bytesize
       end
