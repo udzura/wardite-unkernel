@@ -17,6 +17,7 @@ module Wardite
         @irq = 0
         @snapshot_id = "".b
         @vsock_packets = 0
+        @snapshot_deferred = false
         @buffer = "".b
         @vsock = [] #: Array[String]
         @network = [] #: Array[String]
@@ -172,6 +173,10 @@ module Wardite
         packet = @vsock.shift
         return 0 unless packet
         @vsock_packets = (@vsock_packets + 1) & 0xffff_ffff
+        if @snapshot_deferred && @vsock.empty?
+          @snapshot_deferred = false
+          raise_irq(m, 8)
+        end
         m.write_bytes(addr, packet.byteslice(0, max).to_s) if addr != 0
         packet.bytesize
       end
@@ -250,7 +255,11 @@ module Wardite
           when 81 # Q, request a restartable kernel snapshot
             if @snapshot_id.empty? && body.bytesize == 4
               @snapshot_id = body
-              raise_irq(m, 8)
+              # Let Linux consume earlier packets before asking it to park.
+              # Otherwise another snapshot can repeatedly beat the IRQ
+              # that completes a command's shutdown handshake.
+              @snapshot_deferred = !@vsock.empty?
+              raise_irq(m, 8) unless @snapshot_deferred
             else
               send_frame("T", body + "snapshot already pending")
             end

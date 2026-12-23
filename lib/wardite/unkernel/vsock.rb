@@ -5,6 +5,8 @@ module Wardite
     # Stream transport for kwvsock. Each service consumes its input before
     # returning, so fwd_cnt can be advanced without buffering another window.
     class Vsock
+      class InFlight < IOError; end
+
       HEADER = "Q<Q<V3v2V3"
       WINDOW = 256 * 1024
       MASK = 0xffff_ffff
@@ -53,7 +55,7 @@ module Wardite
       # Reject a cut with data still in the writer queue, pipe or IRQ queue.
       def snapshot_commands(received)
         @lock.synchronize do
-          raise IOError, "vsock I/O in flight, retry snapshot" unless received == @packets
+          raise InFlight, "vsock I/O in flight, retry snapshot" unless received == @packets
           @streams.values.filter_map do |stream|
             next unless stream.remote == Tty::PORT && stream.local >= 49152
             unless stream.connected && stream.pending.empty? && stream.service.input_sent?

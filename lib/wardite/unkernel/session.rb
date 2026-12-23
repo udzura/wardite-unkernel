@@ -124,8 +124,22 @@ module Wardite
       # Snapshot a live session. An ID keeps late packets from a timed-out
       # request out of any subsequent capture.
       def snapshot(path, metadata: {}, timeout: @timeout)
-        devices = snapshot_devices
-        Snapshot.create(path, devices, metadata) do |memory, disk, services|
+        # An EXIT can wake exec just before its final RESET passes through
+        # the device pipe. Discard that cut and ask again behind the queued
+        # packets. Never publish a mismatched stream or extend the deadline.
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+        attempts = 0
+        begin
+          attempts += 1
+          capture_once(path, metadata, deadline)
+        rescue Vsock::InFlight
+          retry if attempts < 3 && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+          raise
+        end
+      end
+
+      def capture_once(path, metadata, deadline)
+        Snapshot.create(path, snapshot_devices, metadata) do |memory, disk, services|
           done = Queue.new
           begin
             @snapshot_lock.synchronize do
@@ -135,7 +149,8 @@ module Wardite
               @capture = {id: id, memory: memory, disk: disk, services: services, done: done}
               deliver("Q", id)
             end
-            result = done.pop(timeout: timeout)
+            remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            result = done.pop(timeout: [remaining, 0].max)
             raise result if result.is_a?(Exception)
             raise Timeout::Error, "snapshot timed out" unless result
           ensure
@@ -150,7 +165,7 @@ module Wardite
         devices["share"] = [File.expand_path(@share), @share_target] if @share
         devices
       end
-      private :snapshot_devices
+      private :snapshot_devices, :capture_once
 
       def alive?
         @thread && @thread.alive?
