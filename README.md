@@ -58,6 +58,38 @@ Run `spin test` for the package entry point, `./script/test-unit` for the CRuby
 tests and `./script/test-embed` for two boots in one standalone application.
 The existing `./run` command builds its own pinned toolchain independently.
 
+## Save and resume a session
+
+Build from this branch for snapshot support. Run `./script/test-snapshot`
+to exercise two independent restores with the source still running.
+
+```ruby
+require_relative "lib/wardite/unkernel"
+
+Wardite::Unkernel.boot(data: "working.ext4") do |vm|
+  vm.exec("sh", "-c", "echo ready >/dev/shm/marker")
+  vm.snapshot("ready")
+end
+
+Wardite::Unkernel.boot(restore: "ready", data: "branch.ext4") do |vm|
+  puts vm.exec("cat", "/dev/shm/marker").stdout
+end
+```
+
+Use a new directory name for each save and a new disk path for every
+restore. Omit `data:` on both sides for a memory-only guest. Use the same
+guest, kernel, root image and networking mode. Host port forwards can
+change. External connections need to reconnect. The Linux park operation
+can refuse a busy task or outstanding I/O. Retry after it settles.
+Display and 9P sessions cannot be saved.
+
+The private directory holds `manifest.json`, `memory.bin` and, when
+persistent, sparse extents in `disk.bin`. This local format contains RAM
+and secrets. Use only trusted snapshots. SHA-256 checks catch accidental
+damage. Custom VM commands must preserve fd 5 on restore in addition to
+the device pipes. The host uses the kernel's `kw_resume` entry point and
+checks a guest command before returning from a restore.
+
 ## Start a shell
 
 Tested on Apple Silicon macOS. All modes use `curl`, `tar` and `shasum`. The first run needs an internet connection. Spinel also needs `make` and Clang from Xcode Command Line Tools. The initial build can take a few minutes.

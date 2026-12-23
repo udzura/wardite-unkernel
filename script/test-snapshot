@@ -1,0 +1,33 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "tmpdir"
+require_relative "../lib/wardite/unkernel"
+
+def shell(vm, command)
+  result = vm.exec("sh", "-ec", command)
+  raise result.stderr unless result.success?
+  result.stdout.strip
+end
+
+Dir.mktmpdir do |dir|
+  checkpoint = File.join(dir, "ready")
+  read = "cat /proc/sys/kernel/random/boot_id /dev/shm/key /home/user/key"
+  Wardite::Unkernel.boot(data: File.join(dir, "original")) do |source|
+    shell(source, "echo ram >/dev/shm/key; echo disk >/home/user/key; sync")
+    initial = shell(source, read)
+    source.snapshot(checkpoint)
+    shell(source, "echo changed >/home/user/key; sync")
+    Wardite::Unkernel.boot(restore: checkpoint, data: File.join(dir, "first")) do |first|
+      raise "bad first restore" unless shell(first, read) == initial
+      shell(first, "echo branch >/home/user/key; sync")
+      first.snapshot(File.join(dir, "nested"))
+      Wardite::Unkernel.boot(restore: checkpoint, data: File.join(dir, "second")) do |second|
+        raise "bad second restore" unless shell(second, read) == initial
+        raise "shared source" unless shell(source, read).end_with?("changed")
+        raise "shared disk" unless shell(first, read).end_with?("branch")
+      end
+    end
+  end
+end
+puts "Live snapshot, two independent restores and nested capture OK"

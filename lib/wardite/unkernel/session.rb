@@ -5,6 +5,7 @@ require "io/nonblock"
 require_relative "disk"
 require_relative "tty"
 require_relative "vsock"
+require_relative "snapshot"
 
 module Wardite
   module Unkernel
@@ -17,7 +18,7 @@ module Wardite
                      share_target: "/mnt/host", forwards: {}, kwnet_path: nil,
                      display: false, pointer: :auto, host_cursor: false,
                      kwemu_jit: false, xkb_cache: false, commands: false,
-                     timeout: 600, log: File::NULL, host_command: nil, console_io: nil)
+                     restore: nil, timeout: 600, log: File::NULL, host_command: nil, console_io: nil)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
         raise ArgumentError, "XKB cache requires Alpine" if xkb_cache && guest != "alpine"
@@ -30,6 +31,10 @@ module Wardite
         end
         @host_cursor = host_cursor
         @kwemu_jit = kwemu_jit
+        @guest = guest
+        @snapshot_lock = Mutex.new
+        @sequence = 0
+        @restore = Snapshot.new(restore) if restore
         @data = data
         @share = share
         if share
@@ -66,6 +71,10 @@ module Wardite
       end
 
       def start
+        if @restore
+          raise ArgumentError, "snapshot device mismatch" unless @restore.devices == snapshot_devices
+          raise Errno::EEXIST, @data if @data && (File.exist?(@data) || File.symlink?(@data))
+        end
         if @share
           require_relative "nine_p"
           @root = File.open(@share, File::RDONLY | File::NONBLOCK | File::NOFOLLOW)
@@ -76,6 +85,12 @@ module Wardite
           stop unless @ready.closed?
           @thread.value
           raise IOError, "guest failed to reach the shell with kwvsock"
+        end
+        if @restore
+          # R announces the restored transport. Wait for a real round trip
+          # through kw_resume before the caller commits a replacement disk.
+          raise IOError, "guest failed to resume" unless exec("/bin/true").success?
+          return self
         end
         if @host_cursor
           script = File.read(File.join(ROOT, "guest/enable-host-cursor.sh"))
@@ -105,6 +120,35 @@ module Wardite
         @root&.close
         raise
       end
+
+      # Snapshot a live session. An ID keeps late packets from a timed-out
+      # request out of any subsequent capture.
+      def snapshot(path, metadata: {}, timeout: @timeout)
+        devices = snapshot_devices
+        Snapshot.create(path, devices, metadata) do |memory, disk|
+          done = Queue.new
+          begin
+            @snapshot_lock.synchronize do
+              raise IOError, "guest has exited" unless alive? && !@ready.closed?
+              raise IOError, "snapshot already pending" if @capture
+              id = [@sequence += 1].pack("V")
+              @capture = {id: id, memory: memory, disk: disk, done: done}
+              deliver("Q", id)
+            end
+            result = done.pop(timeout: timeout)
+            raise result if result.is_a?(Exception)
+            raise Timeout::Error, "snapshot timed out" unless result
+          ensure
+            @snapshot_lock.synchronize { @capture = nil if @capture && @capture[:done] == done }
+          end
+        end
+      end
+
+      def snapshot_devices
+        raise ArgumentError, "snapshots require a command session without display or share" if !@commands || @show_display || @share
+        {"guest" => @guest, "data" => !!@data, "net" => @net.to_s}
+      end
+      private :snapshot_devices
 
       def alive?
         @thread && @thread.alive?
@@ -180,6 +224,7 @@ module Wardite
         features << "display" if @show_display
         features << "disk" if @data
         features << "vsock" if @commands
+        features << "restore" if @restore
         env = { "WARDITE_UNKERNEL_DEVICES" => features.join(","),
                 "WARDITE_UNKERNEL_EXEC" => @commands ? "1" : nil }
         # Custom hosts implement the same two device pipes as ./run. Keep
@@ -192,7 +237,13 @@ module Wardite
         else
           {}
         end
-        pid = Process.spawn(env, *@command, 3 => recv_io, 4 => send_io, **io)
+        pid = if @restore
+          @restore.memory do |memory|
+            Process.spawn(env, *@command, 3 => recv_io, 4 => send_io, 5 => memory, **io)
+          end
+        else
+          Process.spawn(env, *@command, 3 => recv_io, 4 => send_io, **io)
+        end
         recv_io.close
         send_io.close
         # A reader and a writer keep large simultaneous reads and writes
@@ -217,6 +268,7 @@ module Wardite
         status.exitstatus || 128 + status.termsig
       ensure
         @ready.close
+        @snapshot_lock.synchronize { @capture[:done] << EOFError.new("guest exited during snapshot") if @capture }
         @network&.close
         @display&.close
         @vsock&.close
@@ -239,15 +291,49 @@ module Wardite
         @replies << tag + [bytes.bytesize].pack("V") + bytes
       end
 
+      def capture_frame(tag, body)
+        @snapshot_lock.synchronize do
+          request = @capture
+          return unless request && body.byteslice(0, 4) == request[:id]
+          bytes = body.byteslice(4..)
+          if tag == "C"
+            request[:memory].write(bytes)
+            return
+          end
+          raise IOError, bytes unless bytes.empty?
+          # No subsequent guest write can reach Disk until this returns.
+          if @disk
+            File.open(request[:disk], "wbx", 0o600) do |io|
+              @disk.snapshot(io)
+              io.fsync
+            end
+          end
+          request[:done] << true
+          @capture = nil
+        rescue StandardError => error
+          # Storage errors must not bring down the running guest.
+          request[:done] << error
+          @capture = nil
+        end
+      end
+      private :capture_frame
+
       def handle(tag, body)
         case tag
         when "I"
-          @disk = Disk.new(@data, body) if @data
+          if @data
+            @disk = if @restore
+              @restore.disk { |disk| Disk.new(@data, body, snapshot: disk) }
+            else
+              Disk.new(@data, body)
+            end
+          end
           if @show_display
             require_relative "display"
             @display = Display.new(pointer: @pointer) { |type, bytes| deliver(type, bytes) }
           end
           @out.write([@disk ? @disk.size : 0].pack("Q<"))
+        when "C", "T" then capture_frame(tag, body)
         when "A" then @display.attach(body)
         when "M" then @display.mask = body.unpack1("V")
         when "F" then @display.show(body)

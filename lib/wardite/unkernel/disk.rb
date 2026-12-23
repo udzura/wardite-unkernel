@@ -9,18 +9,24 @@ module Wardite
 
       # Never truncate an existing file or follow a final symlink. Hold the
       # lock until the VM has stopped, including during initialization.
-      def initialize(path, template)
+      def initialize(path, template, snapshot: nil)
         flags = File::RDWR | File::NOFOLLOW | File::NONBLOCK
         begin
           @file = File.open(path, flags | File::CREAT | File::EXCL, 0o600)
           fresh = true
         rescue Errno::EEXIST
+          raise if snapshot
           @file = File.open(path, flags)
         end
         raise "not a regular disk image" unless @file.stat.file?
         raise "disk already in use" unless @file.flock(File::LOCK_EX | File::LOCK_NB)
 
-        expand(Zlib.gunzip(template)) if fresh
+        if snapshot
+          require_relative "sparse_image"
+          SparseImage.restore(snapshot, @file)
+        elsif fresh
+          expand(Zlib.gunzip(template))
+        end
         @size = @file.size
         unless @size >= 4096 && @size % 512 == 0 && @file.pread(2, 1080) == "\x53\xef".b &&
                @file.pread(16, 1144).delete("\0") == "kwdata"
@@ -28,7 +34,13 @@ module Wardite
         end
       rescue StandardError
         @file&.close
+        File.unlink(path) if fresh && snapshot
         raise
+      end
+
+      def snapshot(output)
+        require_relative "sparse_image"
+        SparseImage.save(@file, output)
       end
 
       def close
