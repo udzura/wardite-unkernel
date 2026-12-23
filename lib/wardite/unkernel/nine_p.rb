@@ -16,6 +16,7 @@ module Wardite
       def initialize(root)
         @root = root
         @fids = {}
+        @paths = {}
         @buffer = +"".b
         @size = MAX_SIZE
       end
@@ -23,6 +24,41 @@ module Wardite
       def close(_reason)
         @fids.each_value(&:close)
         @fids.clear
+        @paths.clear
+      end
+
+      # A saved fid contains only components below the configured root.
+      # A replacement inode must never silently take over an open handle.
+      def snapshot
+        raise IOError, "partial 9P request" unless @buffer.empty?
+        handles = @fids.map do |fid, file|
+          st = file.stat
+          [fid, st.dev, st.ino, @paths.fetch(fid).map { |name| [name].pack("m0") }]
+        end
+        {"size" => @size, "handles" => handles}
+      end
+
+      def restore(state)
+        @size = state.fetch("size")
+        raise IOError, "invalid 9P message size" unless @size.between?(4096, MAX_SIZE)
+        state.fetch("handles").each do |fid, dev, ino, encoded|
+          path = encoded.map { |name| name.unpack1("m0") }
+          file = @root.dup
+          path.each do |name|
+            next_file = child(file, name)
+            file.close
+            file = next_file
+          end
+          st = file.stat
+          raise IOError, "shared file changed since snapshot" unless [st.dev, st.ino] == [dev, ino]
+          remember(fid, file, path)
+        rescue StandardError
+          file&.close
+          raise
+        end
+      rescue StandardError
+        close(:exit)
+        raise
       end
 
       def feed(bytes)
@@ -96,28 +132,32 @@ module Wardite
         file
       end
 
-      def remember(fid, file)
+      def remember(fid, file, path)
         raise Errno::EMFILE if !@fids.key?(fid) && @fids.size >= 512
         @fids.delete(fid)&.close
         @fids[fid] = file
+        @paths[fid] = path
       rescue StandardError
         file.close
         raise
       end
 
       def walk
-        file = @fids.fetch(u32).dup
+        fid = u32
+        file = @fids.fetch(fid).dup
+        path = @paths.fetch(fid).dup
         newfid = u32
         count = read(2).unpack1("v")
         raise ArgumentError if count > 16
         qids = +"".b
         count.times do
-          next_file = child(file, string)
+          path << string
+          next_file = child(file, path.last)
           file.close
           file = next_file
           qids << qid(file.stat)
         end
-        remember(newfid, file)
+        remember(newfid, file, path)
         [count].pack("v") + qids
       rescue StandardError
         file&.close
@@ -170,12 +210,14 @@ module Wardite
           u32 # afid
           string # uname
           raise Errno::ENOENT unless string == "host"
-          remember(fid, @root.dup)
+          remember(fid, @root.dup, [])
           qid(@root.stat)
         when 110 then walk
         when 108 then "".b # flush, all preceding replies have completed
         when 120
-          @fids.delete(u32)&.close
+          fid = u32
+          @paths.delete(fid)
+          @fids.delete(fid)&.close
           "".b
         when 8 # statfs
           @fids.fetch(u32)

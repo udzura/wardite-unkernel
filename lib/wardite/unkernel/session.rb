@@ -125,14 +125,14 @@ module Wardite
       # request out of any subsequent capture.
       def snapshot(path, metadata: {}, timeout: @timeout)
         devices = snapshot_devices
-        Snapshot.create(path, devices, metadata) do |memory, disk|
+        Snapshot.create(path, devices, metadata) do |memory, disk, services|
           done = Queue.new
           begin
             @snapshot_lock.synchronize do
               raise IOError, "guest has exited" unless alive? && !@ready.closed?
               raise IOError, "snapshot already pending" if @capture
               id = [@sequence += 1].pack("V")
-              @capture = {id: id, memory: memory, disk: disk, done: done}
+              @capture = {id: id, memory: memory, disk: disk, services: services, done: done}
               deliver("Q", id)
             end
             result = done.pop(timeout: timeout)
@@ -145,8 +145,10 @@ module Wardite
       end
 
       def snapshot_devices
-        raise ArgumentError, "snapshots require a command session without display or share" if !@commands || @show_display || @share
-        {"guest" => @guest, "data" => !!@data, "net" => @net.to_s}
+        raise ArgumentError, "snapshots require a command session without display" if !@commands || @show_display
+        devices = {"guest" => @guest, "data" => !!@data, "net" => @net.to_s}
+        devices["share"] = [File.expand_path(@share), @share_target] if @share
+        devices
       end
       private :snapshot_devices
 
@@ -227,6 +229,11 @@ module Wardite
         features << "restore" if @restore
         env = { "WARDITE_UNKERNEL_DEVICES" => features.join(","),
                 "WARDITE_UNKERNEL_EXEC" => @commands ? "1" : nil }
+        if @restore && @root
+          env["WARDITE_UNKERNEL_SHARE_PORT"] = @restore.services.fetch("9p").fetch("remote").to_s
+        else
+          env["WARDITE_UNKERNEL_SHARE_PORT"] = nil
+        end
         # Custom hosts implement the same two device pipes as ./run. Keep
         # terminal bytes separate from diagnostics and the vsock channel.
         env["WARDITE_KWEMU_JIT"] = "1" if @kwemu_jit
@@ -301,6 +308,7 @@ module Wardite
             return
           end
           raise IOError, bytes unless bytes.empty?
+          request[:services]["9p"] = @vsock.snapshot_service(NineP::PORT) if @root
           # No subsequent guest write can reach Disk until this returns.
           if @disk
             File.open(request[:disk], "wbx", 0o600) do |io|
@@ -342,7 +350,10 @@ module Wardite
           Kwnet.transmit(body) { |frame| @network.write(frame) }
         when "S"
           @vsock = Vsock.new(*body.unpack("V2")) { |packet| deliver("V", packet) }
-          @vsock.listen(NineP::PORT) { NineP.new(@root) } if @root
+          if @root
+            @vsock.listen(NineP::PORT) { NineP.new(@root) }
+            @vsock.restore_service(NineP::PORT, @restore.services.fetch("9p")) if @restore
+          end
         when "R"
           raise IOError, "kwvsock unavailable" unless @vsock
           @ready << true

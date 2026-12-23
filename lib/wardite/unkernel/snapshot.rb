@@ -9,7 +9,7 @@ module Wardite
     # A private directory of trusted local VM state. Only publish the name
     # once both the memory stream and the matching disk have been written.
     class Snapshot
-      attr_reader :metadata, :devices
+      attr_reader :metadata, :devices, :services
 
       def self.create(path, devices, metadata)
         raise Errno::EEXIST, path if File.exist?(path) || File.symlink?(path)
@@ -18,7 +18,8 @@ module Wardite
         memory = File.join(tmp, "memory.bin")
         disk = File.join(tmp, "disk.bin")
         File.open(memory, "wbx", 0o600) do |io|
-          yield io, disk
+          manifest["services"] = {}
+          yield io, disk, manifest["services"]
           io.fsync
         end
         manifest["memory"] = Digest::SHA256.file(memory).hexdigest
@@ -49,6 +50,7 @@ module Wardite
         raise IOError, "unsupported snapshot version" unless @manifest.fetch("version") == 1
         @metadata = @manifest.fetch("metadata")
         @devices = @manifest.fetch("devices")
+        @services = @manifest.fetch("services", {})
       end
 
       def verify!
