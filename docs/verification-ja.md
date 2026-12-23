@@ -2,11 +2,11 @@
 
 ## spin からホストを利用する
 
-0.3.0 は [Spinel 2fd3bb6c2](https://github.com/matz/spinel/tree/2fd3bb6c2de760604359e48ec71d78b7be4b95f2) で検証した。アプリケーションの `spin.toml` で Git タグを指定する。
+0.4.0 は [Spinel 2fd3bb6c2](https://github.com/matz/spinel/tree/2fd3bb6c2de760604359e48ec71d78b7be4b95f2) で検証した。アプリケーションの `spin.toml` で Git タグを指定する。
 
 ```toml
 [dependencies]
-wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref = "v0.3.0" }
+wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref = "v0.4.0" }
 ```
 
 `require "wardite-unkernel"` で [Wardite::Unkernel::Host](../lib/wardite/unkernel/host.rb) をロードする。読み込み時には起動しない。`Host.new` でゲストごとにホストを作り、`boot(wasm_path)` で終了コードを受け取れる。Alpine は `alpine_path:`、プロンプトに送る初期入力は `input:` で指定する。[組み込み用の最小例](../README.md#use-the-host-from-a-spin-package) と `./script/test-embed` を参照。
@@ -15,12 +15,13 @@ wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref
 
 ## 拡張ホストでの検証
 
-[Wardite v1.5.0-rc2](https://github.com/udzura/wardite/tree/v1.5.0-rc2) に固定し、カーネルの import と起動用セクションをロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
+[Wardite v1.5.0](https://github.com/udzura/wardite/tree/v1.5.0) に固定し、カーネルの import と起動用セクションをロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
 
 | 再現コマンド | Spinel 版で確認した内容 |
 |---|---|
 | `./script/test-jit` | `kwemu_jit: true` でシェルのループを実行し、生成 Wasm の登録件数、失敗件数と電源断を確認 |
 | `./script/test-data` | 2 MiB と末尾の目印を kwdata に書き、電源断と再起動を挟んで長さと末尾を確認 |
+| `./script/test-snapshot` | 実行中の Alpine を保存し、元の VM を動かしたまま2台に復元。起動 ID とメモリの復元、ディスクの独立性、読み取り専用の 9P 共有、復元後の再保存を確認 |
 | `./script/test-exec` | Alpine でユーザー権限のコマンド実行、連番と乱数のバイト列を各 307,200 バイト往復、標準エラー、終了コード 7 |
 | `./script/test-share` | 9P2000.L の読み取り専用マウント、新規ファイルの参照、書き込みとシンボリックリンクの拒否 |
 | `./script/test-net` | DHCP、DNS 設定、テスト用にホストのループバックを許可した HTTP の往復 |

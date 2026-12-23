@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 . ./script/fetch.sh
 mkdir -p build/.toolchain
 
-# Use the same Spinel revision and runtime inputs as Wardite 1.5.0-rc2.
+# Use the same Spinel revision and runtime inputs as Wardite 1.5.0.
 pin=2fd3bb6c2de760604359e48ec71d78b7be4b95f2
 spinel="build/.toolchain/spinel-$pin"
 

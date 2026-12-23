@@ -8,12 +8,12 @@ The host runs the official `unkernel.wasm` unchanged. It uses Ruby fibers for Li
 
 ## Use the host from a spin package
 
-The 0.3.0 release works with Spinel `2fd3bb6c2` and Wardite `v1.5.0-rc2`.
+The 0.4.0 release works with Spinel `2fd3bb6c2` and Wardite `v1.5.0`.
 Add this dependency to a Spinel application. The Git tag is sufficient.
 
 ```toml
 [dependencies]
-wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref = "v0.3.0" }
+wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref = "v0.4.0" }
 ```
 
 For a quick example, save the following as `bin/guest.rb`. The kernel contains
@@ -30,7 +30,7 @@ exit status
 
 ```sh
 spin vendor
-. ./vendor/packages/wardite-unkernel-0.3.0/script/fetch.sh
+. ./vendor/packages/wardite-unkernel-0.4.0/script/fetch.sh
 fetch_guest build/images base
 spin build guest -- -O2
 ./build/bin/guest
@@ -60,8 +60,10 @@ The existing `./run` command builds its own pinned toolchain independently.
 
 ## Save and resume a session
 
-Build from this branch for snapshot support. Run `./script/test-snapshot`
-to exercise two independent restores with the source still running.
+Starting with 0.4.0, you can save a running guest and resume it in a new
+session. Run this Ruby example from the repository root, or run
+`./script/test-snapshot` to exercise two independent restores while the
+source keeps running.
 
 ```ruby
 require_relative "lib/wardite/unkernel"
@@ -400,7 +402,7 @@ The standard Wardite CLI does not provide the kernel-specific imports. [The host
 
 The [reference host](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) switches tasks with JavaScript Promise Integration. Here, each task runs in a Ruby `Fiber` on the same Wardite instance. `wasm_switch_to` parks the current fiber. The host resumes an existing task or starts one at `ret_from_fork`.
 
-This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Guest changes are temporary unless you attach a data disk. SMP, snapshots, audio, physical devices and the Wardite JIT are disabled or unsupported. The host implements only the interfaces exercised by these guests.
+This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Use a data disk to keep files across cold boots or [save a session](#save-and-resume-a-session) to resume its running processes. SMP, audio, physical devices and the Wardite JIT are disabled or unsupported. The host implements only the interfaces exercised by these guests.
 
 ## Pinned inputs and license
 
@@ -408,7 +410,7 @@ Copyright 2026 Uchio Kondo.
 
 The host code is licensed under [Apache-2.0](LICENSE). The upstream projects and downloaded images retain their own licenses.
 
-- [Wardite v1.5.0-rc2](https://github.com/udzura/wardite/tree/v1.5.0-rc2) provides the host bindings, task lifecycle and generated Wasm table entries used here. The original timings above used the 1.4.1 release.
+- [Wardite v1.5.0](https://github.com/udzura/wardite/tree/v1.5.0) provides the host bindings, task lifecycle and generated Wasm table entries used here. The original timings above used the 1.4.1 release.
 - [Spinel 2fd3bb6c2](https://github.com/matz/spinel/tree/2fd3bb6c2de760604359e48ec71d78b7be4b95f2) with Prism 1.9.0 and RBS 4.0.1.
 - [unkernel v0.3.0-261211-8c60aa6](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6) with Linux 7.3.8+ and optional Alpine 3.24.4. See [upstream third-party notices](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/THIRD-PARTY.md).
 

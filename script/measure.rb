@@ -66,7 +66,7 @@ end
 
 output.delete!("\r")
 expected = [
-  /^\[host\] #{Regexp.escape(runtime)} Wardite 1\.5\.0-rc1, kw_abi_version=7$/,
+  /^\[host\] #{Regexp.escape(runtime)} Wardite 1\.5\.0, kw_abi_version=7$/,
   /^Linux 7\.3\.8\+ aarch64$/,
   /^SPINEL-PROBE-OK$/,
   /reboot: Power down/,
