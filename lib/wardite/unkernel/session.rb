@@ -17,7 +17,7 @@ module Wardite
       def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false,
                      share_target: "/mnt/host", forwards: {}, kwnet_path: nil,
                      display: false, pointer: :auto, host_cursor: false,
-                     kwemu_jit: false, xkb_cache: false, commands: false,
+                     kwemu_jit: false, xkb_cache: false, commands: false, idle_gc: false,
                      restore: nil, timeout: 600, log: File::NULL, host_command: nil, console_io: nil)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
@@ -31,6 +31,7 @@ module Wardite
         end
         @host_cursor = host_cursor
         @kwemu_jit = kwemu_jit
+        @idle_gc = idle_gc
         @guest = guest
         @snapshot_lock = Mutex.new
         @sequence = 0
@@ -243,6 +244,7 @@ module Wardite
         features << "vsock" if @commands
         features << "restore" if @restore
         env = { "WARDITE_UNKERNEL_DEVICES" => features.join(","),
+                "WARDITE_UNKERNEL_IDLE_GC" => @idle_gc ? "1" : nil,
                 "WARDITE_UNKERNEL_EXEC" => @commands ? "1" : nil }
         commands = @restore ? @restore.services.fetch("commands", []) : []
         env["WARDITE_UNKERNEL_TTY_PORTS"] = commands.map { |state| state.fetch("local") }.join(",")

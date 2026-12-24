@@ -75,10 +75,12 @@ class LinkTest < Minitest::Test
     data = [128, 16].map { |p| ["B", 9, p, 0, "abcd"].pack("aVVCa4") }.join
     @responses.write(data.byteslice(0, 6))
     refute @link.pump(@mem)
+    assert @link.busy?
     assert_equal 0, @link.reap
     @responses.write(data.byteslice(6..))
     assert @link.pump(@mem)
     assert_equal [128, 16, 0], Array.new(3) { @link.reap }
+    refute @link.busy?
     assert_equal "a", @mem.read_bytes(528, 1)
     assert_equal "bcd", @mem.read_bytes(1152, 3)
     assert_equal 12, @mem.read_u32(256)

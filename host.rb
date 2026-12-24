@@ -24,6 +24,7 @@ host = Wardite::Unkernel::Host.new(
   console: console, input: input,
   devices: ENV["WARDITE_UNKERNEL_DEVICES"].to_s,
   commands: commands,
+  idle_gc: ENV["WARDITE_UNKERNEL_IDLE_GC"] == "1",
   kwemu_jit: ENV["WARDITE_KWEMU_JIT"] == "1",
   verbose: true
 )

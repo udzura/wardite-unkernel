@@ -185,6 +185,11 @@ module Wardite
         !@pending.empty? || !@done.empty?
       end
 
+      def busy?
+        disk_busy? || !@buffer.empty? || !@network.empty? || !@vsock.empty? ||
+          !@input.empty? || !@snapshot_id.empty? || @frame_pending
+      end
+
       def reap
         @done.shift || 0
       end

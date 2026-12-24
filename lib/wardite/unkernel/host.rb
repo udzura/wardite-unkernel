@@ -5,6 +5,7 @@ require "wardite"
 require_relative "version"
 require_relative "devices"
 require_relative "machine_state"
+require_relative "idle_gc"
 require_relative "kwemu"
 require "wardite/efflorescence/wasi" unless RUBY_ENGINE == "spinel"
 
@@ -16,10 +17,11 @@ module Wardite
 
       # @rbs @devices: DeviceLink?
       def initialize(alpine_path: "", console: true, input: "", devices: "", commands: false,
-                     kwemu_jit: false, verbose: false)
+                     kwemu_jit: false, verbose: false, idle_gc: false)
         @features = devices.split(",")
         raise ArgumentError, "commands require the vsock device" if commands && !@features.include?("vsock")
         @state = MachineState.new
+        @idle_gc = idle_gc ? IdleGC.new(@state, verbose) : nil
         @restoring = @features.include?("restore")
         @verbose = verbose
         @started = false
@@ -179,6 +181,7 @@ module Wardite
           end
         end
         timeout = delay < 0 ? 0.1 : delay / 1e9
+        idle = @idle_gc
         link = @devices
         woke = false
         if @pending.empty?
@@ -190,20 +193,30 @@ module Wardite
             woke = true
           elsif link && link.frame_pending
             woke = link.pump(m)
-          elsif readers.empty?
-            sleep(timeout) if timeout > 0
-          elsif IO.select(readers, nil, nil, timeout)
-            woke = true
-            link.pump(m) if link
-            if console && IO.select([STDIN], nil, nil, 0.0)
-              begin
-                @pending = STDIN.readpartial(512)
-              rescue EOFError
-                @stdin_closed = true
+          else
+            if idle && @ready && timeout > 0
+              if link && link.busy?
+                idle.activity
+              else
+                timeout = idle.before_wait(timeout, readers)
+              end
+            end
+            if readers.empty?
+              sleep(timeout) if timeout > 0
+            elsif IO.select(readers, nil, nil, timeout)
+              woke = true
+              link.pump(m) if link
+              if console && IO.select([STDIN], nil, nil, 0.0)
+                begin
+                  @pending = STDIN.readpartial(512)
+                rescue EOFError
+                  @stdin_closed = true
+                end
               end
             end
           end
         end
+        idle.activity if idle && (woke || !@pending.empty?)
         if stdin >= 0 && !@pending.empty?
           m.write_bytes(out, m.read_bytes(stdin, 8) + [0, 1, @pending.bytesize, 0].pack("vCx5Q<Q<"))
         elsif clock >= 0 && !woke
@@ -393,9 +406,10 @@ module Wardite
         wasi.override(:fd_close, -> (_s, a) { a[0].value == 4 ? 0 : 8 })
         if link
           # Every kernel slice reads the clock before checking wasm_host_irqs.
+          idle = @idle_gc
           wasi.override(:clock_time_get, -> (s, a) {
             m = s.memories.fetch(0)
-            link.pump(m)
+            idle.activity if link.pump(m) && idle
             if a[0].value.to_i == 1
               m.write_bytes(a[2].value.to_i, [state.monotonic].pack("Q<"))
               0
