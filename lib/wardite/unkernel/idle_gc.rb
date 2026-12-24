@@ -6,7 +6,8 @@ module Wardite
     # Per-host state. Only positive kernel waits can start an idle period.
     class IdleGC
       QUIET_NS = 500_000_000
-      MIN_WAIT_NS = 50_000_000
+      BUSY_GAP_NS = 50_000_000
+      MIN_WAIT_NS = 45_000_000
       COOLDOWN_NS = 5_000_000_000
 
       # @rbs state: MachineState
@@ -39,7 +40,7 @@ module Wardite
       # @rbs readers: Array[IO]
       def before_wait(timeout, readers)
         now = @state.monotonic
-        activity if now - @deadline >= MIN_WAIT_NS
+        activity if now - @deadline >= BUSY_GAP_NS
         @since = now if @since < 0
         budget = (timeout * 1e9).to_i
         @deadline = now + budget

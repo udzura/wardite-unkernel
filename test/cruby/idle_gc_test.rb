@@ -33,8 +33,8 @@ class IdleGCTest < Minitest::Test
   def test_quiet_period_and_timer_budget
     refute wait(499)
     refute wait(100)
-    refute wait(49)
-    assert wait(50)
+    refute wait(44)
+    assert wait(45)
     refute wait(6000)
     refute wait(100)
     @idle.activity
@@ -43,9 +43,10 @@ class IdleGCTest < Minitest::Test
   end
 
   def test_time_spent_running_the_guest_is_not_idle
-    refute wait(100)
-    @clock.monotonic += 1_000_000_000
     refute wait(500)
+    @clock.monotonic += 50_000_000
+    refute wait(500)
+    @clock.monotonic += 49_000_000
     assert wait(100)
   end
 

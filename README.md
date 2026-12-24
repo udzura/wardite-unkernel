@@ -52,7 +52,7 @@ On the development branch, pass `idle_gc: true` to `Host.new` or
 The default is off. A custom host should pass
 `idle_gc: ENV["WARDITE_UNKERNEL_IDLE_GC"] == "1"` to `Host.new`.
 After the shell is ready, the host looks for 500 ms of quiet and at least
-50 ms until the next kernel timer. It skips pending I/O, waits five seconds
+45 ms until the next kernel timer. It skips pending I/O, waits five seconds
 after observing a full collection and collects at most once per idle period.
 The host deducts GC time from the wait. Input arriving during GC can still
 be delayed, and Spinel's periodic full collections remain enabled.
