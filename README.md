@@ -47,6 +47,16 @@ first shell prompt. `boot` returns the guest exit status to the application.
 Create another Host to boot again. The built-in probe and process exit are
 confined to the [CLI wrapper](host.rb).
 
+On the development branch, pass `idle_gc: true` to `Host.new` or
+`Wardite::Unkernel.boot` to allow an extra full GC in the VM process.
+The default is off. A custom host should pass
+`idle_gc: ENV["WARDITE_UNKERNEL_IDLE_GC"] == "1"` to `Host.new`.
+After the shell is ready, the host looks for 500 ms of quiet and at least
+50 ms until the next kernel timer. It skips pending I/O, waits five seconds
+after observing a full collection and collects at most once per idle period.
+The host deducts GC time from the wait. Input arriving during GC can still
+be delayed, and Spinel's periodic full collections remain enabled.
+
 The [session controller](lib/wardite/unkernel/session.rb) can run in a
 separate Ruby process. Pass `host_command:` as an argument vector for a custom
 VM executable and `console_io:` as a duplex stream for its serial terminal.
