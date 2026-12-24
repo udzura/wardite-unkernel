@@ -1,6 +1,6 @@
 [package]
 name = "wardite-unkernel"
-version = "0.4.0"
+version = "0.4.1"
 exclude = ["native", "probes"]
 
 [dependencies]

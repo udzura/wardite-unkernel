@@ -2,11 +2,11 @@
 
 ## spin からホストを利用する
 
-0.4.0 は [Spinel 2fd3bb6c2](https://github.com/matz/spinel/tree/2fd3bb6c2de760604359e48ec71d78b7be4b95f2) で検証した。アプリケーションの `spin.toml` で Git タグを指定する。
+0.4.1 は [Spinel 2fd3bb6c2](https://github.com/matz/spinel/tree/2fd3bb6c2de760604359e48ec71d78b7be4b95f2) で検証した。アプリケーションの `spin.toml` で Git タグを指定する。
 
 ```toml
 [dependencies]
-wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref = "v0.4.0" }
+wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref = "v0.4.1" }
 ```
 
 `require "wardite-unkernel"` で [Wardite::Unkernel::Host](../lib/wardite/unkernel/host.rb) をロードする。読み込み時には起動しない。`Host.new` でゲストごとにホストを作り、`boot(wasm_path)` で終了コードを受け取れる。Alpine は `alpine_path:`、プロンプトに送る初期入力は `input:` で指定する。[組み込み用の最小例](../README.md#use-the-host-from-a-spin-package) と `./script/test-embed` を参照。

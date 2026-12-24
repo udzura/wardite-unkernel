@@ -8,12 +8,12 @@ The host runs the official `unkernel.wasm` unchanged. It uses Ruby fibers for Li
 
 ## Use the host from a spin package
 
-The 0.4.0 release works with Spinel `2fd3bb6c2` and Wardite `v1.5.0`.
+The 0.4.1 release works with Spinel `2fd3bb6c2` and Wardite `v1.5.0`.
 Add this dependency to a Spinel application. The Git tag is sufficient.
 
 ```toml
 [dependencies]
-wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref = "v0.4.0" }
+wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref = "v0.4.1" }
 ```
 
 For a quick example, save the following as `bin/guest.rb`. The kernel contains
@@ -30,7 +30,7 @@ exit status
 
 ```sh
 spin vendor
-. ./vendor/packages/wardite-unkernel-0.4.0/script/fetch.sh
+. ./vendor/packages/wardite-unkernel-0.4.1/script/fetch.sh
 fetch_guest build/images base
 spin build guest -- -O2
 ./build/bin/guest
@@ -47,7 +47,7 @@ first shell prompt. `boot` returns the guest exit status to the application.
 Create another Host to boot again. The built-in probe and process exit are
 confined to the [CLI wrapper](host.rb).
 
-On the development branch, pass `idle_gc: true` to `Host.new` or
+Starting with 0.4.1, pass `idle_gc: true` to `Host.new` or
 `Wardite::Unkernel.boot` to allow an extra full GC in the VM process.
 The default is off. A custom host should pass
 `idle_gc: ENV["WARDITE_UNKERNEL_IDLE_GC"] == "1"` to `Host.new`.
