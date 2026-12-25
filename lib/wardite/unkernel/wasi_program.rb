@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "wasi_limits"
+require_relative "wasi_files"
 
 module Wardite
   module Unkernel
@@ -203,7 +204,7 @@ module Wardite
           @preopen = -1 if err == 0 && a[0] == @preopen
           err
         else
-          52 # ENOSYS. Do not fall back to Wardite's host filesystem.
+          files(name, m, a)
         end
       end
     end
