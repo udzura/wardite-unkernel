@@ -15,7 +15,9 @@ wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref
 
 ## 拡張ホストでの検証
 
-[Wardite v1.5.0](https://github.com/udzura/wardite/tree/v1.5.0) に固定し、カーネルの import と起動用セクションをロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
+単体ビルドは [Wardite `efbde27`](https://github.com/udzura/wardite/commit/efbde27d2a351e0034b03c4da12ecda005094fe4) に固定している。開発版の `spin.toml` は `memory_stats` と `linked_memory_stats` を利用できるよう、一時的に Wardite の `main` を参照する。
+
+カーネルの import と起動用セクションはロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
 
 | 再現コマンド | Spinel 版で確認した内容 |
 |---|---|
