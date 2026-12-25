@@ -49,6 +49,24 @@ class WasiCacheTest < Minitest::Test
     assert_equal [3, 4, 0], sent.last.unpack("V3")
   end
 
+  def test_memory_stats_separate_distinct_modules_from_published_files
+    assert_equal({wasm_modules: 0, wasm_bytes: 0, mir_files: 0, mir_file_bytes: 0}, @cache.memory_stats)
+    @cache.remember(key(1), key(1), "shared")
+    @cache.remember(key(2), key(2), "shared")
+    @cache.remember(key(3), key(3), "x")
+    dir = @cache.directory
+    File.write(File.join(dir, ".in-progress.tmp"), "pending")
+    File.write(File.join(dir, "first.mir2"), "abcd")
+    File.write(File.join(dir, "second.mir2"), "efghijk")
+    File.symlink("first.mir2", File.join(dir, "link.mir2"))
+    Dir.mkdir(File.join(dir, "directory.mir2"))
+    counters = @cache.stats
+    assert_equal({wasm_modules: 2, wasm_bytes: 7, mir_files: 2, mir_file_bytes: 11}, @cache.memory_stats)
+    File.unlink(File.join(dir, "first.mir2"))
+    assert_equal 7, @cache.memory_stats[:mir_file_bytes]
+    assert_equal counters, @cache.stats
+  end
+
   def test_trim_preserves_staging_files_and_the_newest_entry
     old, fresh, staging = %w[old.mir2 fresh.mir2 .wardite-in-progress.tmp].map do |name|
       File.join(@cache.directory, name)
@@ -57,7 +75,9 @@ class WasiCacheTest < Minitest::Test
     File.utime(0, 0, old)
     File.open(fresh, "w") { |io| io.truncate(128 << 20) }
     File.write(staging, "publishing")
+    assert_equal (128 << 20) + 3, @cache.memory_stats[:mir_file_bytes]
     @cache.trim
+    assert_equal 128 << 20, @cache.memory_stats[:mir_file_bytes]
     refute File.exist?(old)
     assert File.exist?(fresh)
     assert File.exist?(staging)
@@ -66,6 +86,7 @@ class WasiCacheTest < Minitest::Test
   def test_lru
     8.times { |i| @cache.remember(key(i), key(i), i.to_s) }
     assert_equal "0", @cache.fetch(key(0))
+    assert_equal 8, @cache.memory_stats[:wasm_modules]
     @cache.remember(key(8), key(8), "8")
     assert_nil @cache.fetch(key(1))
     assert_equal "0", @cache.fetch(key(0))

@@ -24,6 +24,8 @@ Dir.mktmpdir do |dir|
   bytes = File.binread(path) + "\x00\x80\x80\x10".b + "\0" * (256 << 10)
   cached = !!ARGV.delete("--cache")
   Wardite::Unkernel.boot(wasi: true, wasi_cache: cached, runtime: ARGV.first || "spinel") do |guest|
+    initial = guest.memory_stats.fetch(:kwwasi).fetch(:cache)
+    raise "unexpected initial cache" unless cached ? initial.values.all?(&:zero?) : initial.nil?
     install(guest, "/tmp/probe.wasm", bytes)
     # kwwasi flags a file as unsettled for two seconds after a change.
     guest.exec("sleep", "3") if cached
@@ -33,6 +35,10 @@ Dir.mktmpdir do |dir|
       stats = guest.wasi_cache_stats
       raise stats.inspect unless stats[:uploads] == 1 && stats[:transfer_hits] == 1 && stats[:mir_hits] == 1
       puts "Warm cache: #{stats.inspect}"
+      memory = guest.memory_stats.dig(:kwwasi, :cache)
+      raise memory.inspect unless memory[:wasm_modules] == 1 && memory[:wasm_bytes] == bytes.bytesize
+      raise memory.inspect unless memory[:mir_files] == 1 && memory[:mir_file_bytes] > 0
+      puts "Cache sizes: #{memory.inspect}"
     end
     install(guest, "/tmp/bad.wasm", "\0asm\1\0\0\0".b)
     bad = guest.exec("/tmp/bad.wasm", timeout: 15)

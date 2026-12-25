@@ -25,6 +25,23 @@ module Wardite
         end
       end
 
+      # Workers publish MIR2 by rename. Count only completed regular files
+      # on demand, without reading their contents or changing eviction order.
+      def memory_stats
+        @lock.synchronize do
+          files = bytes = 0
+          Dir.glob("*.mir2", base: @directory) do |name|
+            stat = File.lstat(File.join(@directory, name))
+            next unless stat.file?
+            files += 1
+            bytes += stat.size
+          rescue Errno::ENOENT
+            # A published entry may disappear between enumeration and stat.
+          end
+          {wasm_modules: @modules.size, wasm_bytes: @bytes, mir_files: files, mir_file_bytes: bytes}
+        end
+      end
+
       def fetch(identity)
         @lock.synchronize do
           digest = @identities[identity]

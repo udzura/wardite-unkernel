@@ -211,7 +211,7 @@ module Wardite
         bytes = done.pop(timeout: timeout)
         raise EOFError, "guest exited during memory query" if !bytes && done.closed?
         raise Timeout::Error, "memory query timed out" unless bytes
-        MemoryStats.decode(bytes)
+        MemoryStats.decode(bytes).merge(kwwasi: @wasi_server&.memory_stats)
       ensure
         @memory_lock.synchronize { @memory_requests.delete(id) } if id
       end

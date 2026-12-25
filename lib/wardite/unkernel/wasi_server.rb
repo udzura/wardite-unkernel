@@ -74,6 +74,10 @@ module Wardite
         vsock.listen_async(KwWasi::PORT) { |writer| connect(writer) }
       end
 
+      def memory_stats
+        {cache: @cache&.memory_stats}
+      end
+
       # Vsock serializes connects. Join only after Vsock#close has cancelled
       # all children and released its lock, so a last write cannot deadlock.
       def connect(writer)
