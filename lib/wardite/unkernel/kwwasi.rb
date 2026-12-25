@@ -16,7 +16,8 @@ module Wardite
       MAX_FRAME = 2 << 20
       class ProtocolError < IOError; end
 
-      def initialize(writer)
+      def initialize(writer, &on_close)
+        @on_close = on_close
         @writer = writer
         @lock = Mutex.new
         @ready = ConditionVariable.new
@@ -79,6 +80,8 @@ module Wardite
       private
 
       def cancel
+        return if @closed
+        @on_close&.call
         @closed = true
         @buffer.clear
         @ready.signal
