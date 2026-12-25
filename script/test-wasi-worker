@@ -39,8 +39,18 @@ link.define_singleton_method(:exchange) do |op, bytes|
   [0].pack("V") + (op == 16 ? "test" : [12].pack("V"))
 end
 def run(worker, command, link, start, program, expected)
-  code, message = worker.new(command).run(link, start, program, Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond))
+  samples = []
+  now = Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)
+  code, message = worker.new(command).run(link, start, program, now) do |phase, sample|
+    samples << [phase, sample]
+  end
   raise "expected #{expected}, got #{code}: #{message}" unless code == expected
+  phases = expected == 126 ? [] : %w[L E]
+  raise samples.inspect unless samples.map(&:first) == phases
+  return if samples.empty?
+  stats = samples.last.last
+  raise stats.inspect unless stats[:mir_bytecode_bytes] > 0 && !stats[:mir_cache_hit]
+  raise stats.inspect if expected == 7 && stats[:linear_memory_bytes] != 65536
 end
 run(worker, command, link, start, program, 7)
 raise requests.inspect unless requests == [[16, [0, 4].pack("V2")], [18, [1].pack("V") + "arg\0X=1\0test"]]

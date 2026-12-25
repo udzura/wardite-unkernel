@@ -332,6 +332,35 @@ disk. Sampling reads file metadata only. A worker can publish a new file
 while the controller samples, so the report is a best-effort view.
 See the [guest command timings and reproduction steps](docs/kwwasi-performance.md).
 
+### Inspect WASI worker memory
+
+Each WASI command runs in a short-lived process. A single poll can miss
+the entire command, so the bundled worker reports Wardite counters to
+the controller after loading and just before exit. The controller never
+forwards these private messages to the guest.
+
+```ruby
+# Inside Wardite::Unkernel.boot(wasi: true, wasi_cache: true), after
+# installing a guest command as in the example above
+vm.exec("/tmp/hello.wasm")
+stats = vm.memory_stats.fetch(:kwwasi)
+p stats[:cache]
+p stats.dig(:workers, :last_exit)
+```
+
+| Field under `:kwwasi, :workers` | Meaning |
+| --- | --- |
+| `:active` | Worker invocations in progress, including startup and cleanup. |
+| `:at_load` | Load-time samples for active workers that reported one. Memory growth and lazy MIR preparation after load are absent from these samples. |
+| `:last_exit` | Most recent pre-exit sample, or `nil` until one arrives. Normal return, `proc_exit` and traps report it. A load failure, a killed worker or a legacy worker can leave the previous sample in place. |
+
+Each sample includes the same fields as `:kernel`, plus `mir_cache_hit`.
+For a cache hit, `mir_cache_entry_bytes` refers to a file that can already
+appear in `:cache`. The worker's `mir_cache_buffer_bytes` measures retained
+decoder data at the sampling point. The controller keeps only counters
+after the process exits. The VM, cache and workers are sampled independently.
+Run `./script/test-wasi` with and without `--cache` to check both paths.
+
 ## Share one directory read-only
 
 ```sh

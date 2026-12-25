@@ -3,6 +3,7 @@
 require_relative "wasi_limits"
 require_relative "wasi_files"
 require_relative "wasi_poll"
+require_relative "memory_stats"
 
 module Wardite
   module Unkernel
@@ -26,7 +27,9 @@ module Wardite
         130 => 62, 131 => 56
       }.freeze
 
+      # @rbs @stats_runtime: Wardite::Efflorescence::VM?
       def initialize
+        @stats_runtime = nil
         @args = []
         @env = []
         @response = "".b
@@ -74,6 +77,10 @@ module Wardite
         unless entry.is_a?(Wardite::WasmFunction) && entry.callsig.empty? && entry.retsig.empty?
           raise "expected _start () -> ()"
         end
+        if ENV["WARDITE_UNKERNEL_WASI_STATS"] == MemoryStats::CAPABILITY
+          @stats_runtime = instance.runtime
+          report_memory("L")
+        end
         running = true
         instance.runtime.call_unboxed("_start", [])
         finish(0, "")
@@ -107,7 +114,21 @@ module Wardite
         STDOUT.flush
       end
 
+      # A worker may spend its entire lifetime between two controller
+      # queries. Sample at the boundaries, never on individual WASI calls.
+      def report_memory(phase)
+        runtime = @stats_runtime
+        return unless runtime
+        bytes = begin
+          MemoryStats.encode_runtime(runtime.memory_stats)
+        rescue StandardError
+          return
+        end
+        send_frame(0, phase + bytes)
+      end
+
       def finish(status, message)
+        report_memory("E")
         send_frame(3, [status].pack("V") + message.b)
       end
 

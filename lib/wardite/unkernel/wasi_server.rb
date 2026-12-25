@@ -4,6 +4,7 @@ require "io/nonblock"
 require "rbconfig"
 require_relative "kwwasi"
 require_relative "wasi_limits"
+require_relative "memory_stats"
 
 module Wardite
   module Unkernel
@@ -70,13 +71,34 @@ module Wardite
           @cache = WasiCache.new
         end
         @threads = []
+        @worker_lock = Mutex.new
+        @workers = {}
         @command = command
         vsock.listen_async(KwWasi::PORT) { |writer| connect(writer) }
       end
 
       def memory_stats
-        {cache: @cache&.memory_stats}
+        workers = @worker_lock.synchronize do
+          {active: @workers.size, at_load: @workers.values.compact.map(&:dup), last_exit: @last_exit&.dup}
+        end
+        {cache: @cache&.memory_stats, workers: workers}
       end
+
+      def run_worker(worker, link, start, wasm, received)
+        @worker_lock.synchronize { @workers[worker] = nil }
+        worker.run(link, start, wasm, received) do |phase, sample|
+          @worker_lock.synchronize do
+            if phase == "L"
+              @workers[worker] = sample
+            else
+              @last_exit = sample
+            end
+          end
+        end
+      ensure
+        @worker_lock.synchronize { @workers.delete(worker) }
+      end
+      private :run_worker
 
       # Vsock serializes connects. Join only after Vsock#close has cancelled
       # all children and released its lock, so a last write cannot deadlock.
@@ -88,7 +110,7 @@ module Wardite
         @threads << Thread.new do
           link.serve do |start, wasm, received|
             WasiLimits.check(wasm)
-            worker.run(link, start, wasm, received)
+            run_worker(worker, link, start, wasm, received)
           end
         end
         link
@@ -126,6 +148,8 @@ module Wardite
           env = {"SPINEL_WORKERS" => "2", "WARDITE_MIR_WORKERS" => "1",
                  "PATH" => "#{File.dirname(RbConfig.ruby)}:/usr/bin:/bin"}
           env["WARDITE_UNKERNEL_WASI_CACHE"] = @cache.directory if @cache
+          env["WARDITE_UNKERNEL_WASI_STATS"] = MemoryStats::CAPABILITY if block_given?
+          mir_hit = false
           pid = Process.spawn(env, [@command.first, @command.first], *@command.drop(1),
                               in: input, out: output, err: File::NULL, unsetenv_others: true,
                               close_others: true, rlimit_cpu: [60, 61])
@@ -146,6 +170,18 @@ module Wardite
             # Private worker notification. Never forward it to the guest.
             if op.zero? && length.zero? && @cache
               @cache.mir_hit
+              mir_hit = true
+              next
+            end
+            if op.zero? && block_given?
+              phase = payload.byteslice(0, 1)
+              keys = MemoryStats::RUNTIME
+              unless (phase == "L" || phase == "E") && length == 1 + keys.size * 8
+                raise KwWasi::ProtocolError, "bad worker memory statistics"
+              end
+              sample = keys.zip(payload.unpack("@1Q<*")).to_h
+              sample[:mir_cache_hit] = mir_hit
+              yield phase, sample
               next
             end
             if op == KwWasi::EXIT && length >= 4
