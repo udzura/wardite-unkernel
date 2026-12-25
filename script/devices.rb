@@ -9,10 +9,11 @@ if (i = ARGV.index("--exec"))
   command = ARGV.slice!(i..).drop(1)
 end
 parser = OptionParser.new do |o|
-  o.banner = "usage: ./run [--runtime NAME] [base|alpine] [--data FILE] [--share DIR] [--net] [--display] [--pointer MODE] [--host-cursor] [--kwemu-jit] [--xkb-cache] [--console | --exec COMMAND ARG...]"
+  o.banner = "usage: ./run [--runtime NAME] [base|alpine] [--data FILE] [--share DIR] [--net] [--wasi] [--display] [--pointer MODE] [--host-cursor] [--kwemu-jit] [--xkb-cache] [--console | --exec COMMAND ARG...]"
   o.on("--runtime NAME", %w[spinel cruby yjit]) { |s| options[:runtime] = s }
   o.on("--data FILE") { |s| options[:data] = s }
   o.on("--share DIR") { |s| options[:share] = s }
+  o.on("--wasi") { options[:wasi] = true }
   o.on("--net") { options[:net] = true }
   o.on("--xkb-cache") { options[:xkb_cache] = true }
   o.on("--kwemu-jit") { options[:kwemu_jit] = true }
@@ -31,7 +32,7 @@ begin
     CommandOutput.write(STDERR, result.stderr)
     exit(result.exitstatus || 128 + result.termsig)
   end
-  if options[:share] || options[:xkb_cache] || options[:host_cursor]
+  if options[:wasi] || options[:share] || options[:xkb_cache] || options[:host_cursor]
     options[:console] = true
     exit Wardite::Unkernel.boot(**options) { |linux| linux.wait }
   end

@@ -210,6 +210,59 @@ call it yourself. The transport uses AF_VSOCK streams, credit flow control
 and kwtty port 1022 in pipes mode. Run `./script/test-exec` for a binary
 round trip larger than one credit window.
 
+## Run a WASI command inside Linux
+
+Enable `--wasi` (off by default) for a **trusted** guest and commands. The
+shipped Alpine image registers `/usr/lib/kw/kwwasi` with binfmt_misc.
+Executable wasm32-wasi Preview 1 commands run in separate Wardite processes
+on the host. File operations go back to the guest process over vsock port
+1021, using its Linux credentials, working directory and descriptors.
+Networking is optional. No additional runtime binary is required.
+
+For example, build a command with Zig and make it available via a 9P share.
+
+```sh
+mkdir -p build/demo
+printf '#include <stdio.h>\nint main(void) { puts("hello"); }\n' >build/demo/hello.c
+zig cc -target wasm32-wasi -mcpu=generic -O2 -s build/demo/hello.c -o build/demo/hello.wasm
+./run alpine --wasi --share "$PWD/build/demo" --exec sh -ec \
+  'cp /mnt/host/hello.wasm /tmp/hello.wasm; chmod +x /tmp/hello.wasm; /tmp/hello.wasm'
+```
+
+The same command works from `--console`. To transfer the module without a
+share, use the Ruby API.
+
+```ruby
+require "wardite/unkernel"
+
+Wardite::Unkernel.boot(wasi: true) do |vm|
+  bytes = File.binread("build/demo/hello.wasm")
+  result = vm.exec("sh", "-ec", "cat >/tmp/hello.wasm && chmod 700 /tmp/hello.wasm", stdin: bytes)
+  raise result.stderr unless result.success?
+  puts vm.exec("/tmp/hello.wasm").stdout
+end
+```
+
+The VM and worker use the selected runtime. With a custom `host_command:`,
+also pass a `wasi_command:` argument vector for the dedicated worker, for
+example `[File.expand_path("build/wardite-unkernel"), "--wasi-worker"]`.
+The controller starts a fresh child for every invocation and reaps it when
+the program returns, the guest process dies or the VM shuts down. Snapshot
+restore drops active WASI connections. Start the commands again after restore.
+
+This experimental profile accepts up to four commands per VM, 32 MiB of
+Wasm per command, a 60-second upload, 256 MiB of linear memory, one table
+with up to 262,144 entries and 60 CPU seconds per child. These limits do
+not cap total host memory or provide a sandbox for untrusted modules.
+Use an exported `_start` with no arguments or results. Start sections,
+shared memories, threads, socket imports, Preview 0 and components are
+unsupported. Unimplemented recognized calls return ENOSYS. Load errors
+return 126, and a trap while running the command returns 134.
+
+Run `./script/test-wasi` with Zig on PATH for the Alpine integration test.
+After a Spinel build, `./script/test-wasi-worker` also tests the worker
+directly using `wat2wasm` from WABT.
+
 ## Share one directory read-only
 
 ```sh

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "io/nonblock"
+require "rbconfig"
 require_relative "kwwasi"
 require_relative "wasi_limits"
 
@@ -109,9 +110,11 @@ module Wardite
           input, send_io = IO.pipe
           recv_io, output = IO.pipe
           input.nonblock = output.nonblock = false
-          env = {"SPINEL_WORKERS" => "2", "WARDITE_MIR_WORKERS" => "1"}
-          pid = Process.spawn(env, *@command, in: input, out: output, err: File::NULL,
-                              unsetenv_others: true, close_others: true, rlimit_cpu: [60, 61])
+          env = {"SPINEL_WORKERS" => "2", "WARDITE_MIR_WORKERS" => "1",
+                 "PATH" => "#{File.dirname(RbConfig.ruby)}:/usr/bin:/bin"}
+          pid = Process.spawn(env, [@command.first, @command.first], *@command.drop(1),
+                              in: input, out: output, err: File::NULL, unsetenv_others: true,
+                              close_others: true, rlimit_cpu: [60, 61])
           @lock.synchronize do
             raise EOFError if @cancelled
             @pid = pid

@@ -1,0 +1,44 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "tmpdir"
+require_relative "../lib/wardite/unkernel"
+
+def install(guest, path, bytes)
+  result = guest.exec("sh", "-ec", 'cat >"$1"; chmod 700 "$1"', "install", path, stdin: bytes)
+  raise result.stderr unless result.success?
+end
+
+def check(guest)
+  result = guest.exec("env", "FROM_GUEST=unspin", "/tmp/probe.wasm", "hello", timeout: 30)
+  unless result.exitstatus == 7 && result.stdout == "guest hello unspin\n" && result.stderr == "procfs OK\n"
+    raise "unexpected guest result: #{result.inspect}"
+  end
+end
+
+Dir.mktmpdir do |dir|
+  path = File.join(dir, "guest.wasm")
+  source = File.expand_path("../test/wasi/guest.c", __dir__)
+  system("zig", "cc", "-target", "wasm32-wasi", "-mcpu=generic", "-O2", "-s", source, "-o", path, exception: true)
+  # A custom section extends the upload beyond one 256 KiB DATA frame.
+  bytes = File.binread(path) + "\x00\x80\x80\x10".b + "\0" * (256 << 10)
+  Wardite::Unkernel.boot(wasi: true, runtime: ARGV.first || "spinel") do |guest|
+    install(guest, "/tmp/probe.wasm", bytes)
+    check(guest)
+    install(guest, "/tmp/bad.wasm", "\0asm\1\0\0\0".b)
+    bad = guest.exec("/tmp/bad.wasm", timeout: 15)
+    raise bad.inspect unless bad.exitstatus == 126 && bad.stderr.include?("kwwasi:")
+
+    # Leave the first program computing while kwtty and another worker run.
+    running = Thread.new do
+      guest.exec("sh", "-ec", 'echo $$ >/tmp/pid; exec /tmp/probe.wasm spin', timeout: 60)
+    end
+    ready = guest.exec("sh", "-ec", "until test -f /tmp/ready; do sleep 0.1; done", timeout: 20)
+    raise ready.inspect unless ready.success?
+    check(guest)
+    guest.exec("sh", "-ec", 'kill -9 "$(cat /tmp/pid)"')
+    raise "wrong signal" unless running.value.termsig == 9
+    check(guest)
+  end
+  puts "Alpine kwwasi OK (#{bytes.bytesize} bytes, procfs, concurrent requests, SIGKILL)"
+end
