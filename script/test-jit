@@ -9,6 +9,13 @@ Dir.mktmpdir do |dir|
   Wardite::Unkernel.boot(kwemu_jit: true, log: log) do |guest|
     result = guest.exec("sh", "-c", 'i=0; while [ "$i" -lt 1500 ]; do i=$((i+1)); done; echo "$i"')
     raise "bad loop result" unless result.success? && result.stdout == "1500\n"
+    stats = guest.memory_stats
+    kernel = stats.fetch(:kernel)
+    jit = stats.fetch(:kwemu)
+    raise kernel.inspect unless kernel[:linear_memory_bytes] == 128 << 20 && kernel[:mir_bytecode_bytes] > 0
+    raise jit.inspect unless jit[:enabled] && jit[:compiled] > 0 && jit[:failed].zero?
+    raise jit.inspect unless jit[:linked_instances] == jit[:active_slots] && jit[:mir_bytecode_bytes] > 0
+    puts "Linked kwemu code: #{jit.inspect}"
   end
   output = File.binread(log)
   counts = output[/^\[kwemu\] compiled=[1-9]\d* failed=0 freed=\d+/]

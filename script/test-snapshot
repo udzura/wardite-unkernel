@@ -24,6 +24,7 @@ Dir.mktmpdir do |dir|
     File.write(File.join(shared, "new"), "live")
     shell(source, "echo changed >/home/user/key; sync")
     Wardite::Unkernel.boot(restore: checkpoint, share: shared, data: File.join(dir, "first")) do |first|
+      raise "missing restored memory statistics" unless first.memory_stats.dig(:kernel, :linear_memory_bytes) == 128 << 20
       raise "stale share" unless shell(first, "cat /mnt/host/old /mnt/host/new") == "heldlive"
       raise "bad first restore" unless shell(first, read) == initial
       shell(first, "echo branch >/home/user/key; sync")

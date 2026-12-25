@@ -22,6 +22,10 @@ module Wardite
         @enabled ? AVAILABLE | MEMORY32 | TABLE : 0
       end
 
+      def active_slots
+        @slots.size
+      end
+
       # @rbs store: Wardite::Store
       # @rbs offset: Integer
       # @rbs length: Integer

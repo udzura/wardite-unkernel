@@ -44,12 +44,14 @@ class KwemuTest < Minitest::Test
     assert_equal 19, jit.caps
     assert_equal 2, jit.compile(store, 0, 2, 3)
     assert_equal 2, jit.compile(store, 10, 4, 3)
+    assert_equal 1, jit.active_slots
     capture_io { assert_equal(-1, jit.compile(store, 10, 0, 3)) }
     assert_equal [3], table.slots.map(&:first)
     slot = table.slots.first.last
     assert_equal [:memory, 10, 4, "f"], slot.installed
     2.times { jit.free(3) }
     assert_nil slot.installed
+    assert_equal 0, jit.active_slots
     assert_equal [2, 1, 1], [jit.compiled, jit.failed, jit.freed]
   end
 end
