@@ -61,4 +61,25 @@ class WasiFilesTest < Minitest::Test
     assert_equal 21, call(:fd_readdir, 3, 0, 2000, 0, 32)
     assert_nil @program.last
   end
+
+  def test_two_path_requests
+    write_bytes(0, "abcxyz")
+    pair = [3].pack("V") + "abc" + [3].pack("V") + "xyz"
+    assert_equal 0, call(:path_rename, 3, 0, 3, 4, 3, 3)
+    assert_equal [30, [3, 4].pack("V2") + pair], @program.last
+    assert_equal 0, call(:path_symlink, 0, 3, 4, 3, 3)
+    assert_equal [32, [4].pack("V") + pair], @program.last
+    assert_equal 0, call(:path_link, 3, 1, 0, 3, 4, 3, 3)
+    assert_equal [36, [3, 4, 0x400].pack("V3") + pair], @program.last
+  end
+
+  def test_renumber_moves_preopen_only_on_success
+    @program.error = 8
+    assert_equal 8, call(:fd_renumber, 3, 7)
+    assert_equal 0, call(:fd_prestat_get, 3, 0)
+    @program.error = 0
+    assert_equal 0, call(:fd_renumber, 3, 7)
+    assert_equal 8, call(:fd_prestat_get, 3, 0)
+    assert_equal 0, call(:fd_prestat_get, 7, 0)
+  end
 end
