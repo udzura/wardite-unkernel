@@ -266,6 +266,27 @@ Run `./script/test-wasi` with Zig on PATH for the Alpine integration test.
 After a Spinel build, `./script/test-wasi-worker` also tests the worker
 directly using `wat2wasm` from WABT.
 
+### Cache repeated WASI commands
+
+`--wasi-cache` enables both WASI and caching. In Ruby pass
+`wasi: true, wasi_cache: true` and call `vm.wasi_cache_stats` for upload,
+transfer hit and MIR hit counts and retained module bytes. Run
+`./script/test-wasi --cache` to check reuse and invalidation.
+
+Enable this only when you trust **all processes in the guest**. The guest
+supplies file identities. A process able to speak the protocol could claim
+another file's identity. Each VM starts with an empty cache. An unchanged
+file can skip subsequent uploads once kwwasi reports a settled identity
+(size, device, inode, mtime and ctime) at both ends of a transfer. Files
+changed within the last two seconds still need an upload. Wardite also
+caches MIR by content with SHA-256 verification. Each invocation gets
+fresh arguments, environment, memory, file descriptors and worker state.
+
+The controller holds at most eight distinct modules totaling up to 32 MiB.
+It trims completed MIR files to 128 MiB after each worker and removes
+the private temporary directory on shutdown. Snapshots exclude both caches.
+See the [guest command timings and reproduction steps](docs/kwwasi-performance.md).
+
 ## Share one directory read-only
 
 ```sh

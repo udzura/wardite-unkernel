@@ -1,0 +1,59 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "json"
+require "tmpdir"
+require_relative "../lib/wardite/unkernel"
+
+# Wall time around guest exec. Keep the first invocation of each module
+# separate from steady-state samples, then rotate the order of the cases.
+STDOUT.sync = true
+trials = Integer(ARGV.fetch(0, "5"))
+programs = {}
+Dir.mktmpdir do |dir|
+  %w[compute guest].each do |source|
+    file = File.expand_path("../test/wasi/#{source}.c", __dir__)
+    {"arm" => "aarch64-linux-musl", "wasm" => "wasm32-wasi"}.each do |ext, target|
+      name = "#{source}.#{ext}"
+      path = File.join(dir, name)
+      system("zig", "cc", "-target", target, "-mcpu=generic", "-O2", "-s", "-static", file, "-o", path, exception: true)
+      programs[name] = File.binread(path)
+    end
+  end
+end
+
+def measure(vm, name, kind, trial, bytes, enabled)
+  cmd = "/tmp/#{name}"
+  if kind == :io
+    args = ["env", "FROM_GUEST=unspin", cmd, "hello"]
+    expected = ["guest hello unspin\n", "procfs OK\n", 7]
+  else
+    args = [cmd, kind.to_s]
+    expected = ["#{kind / 4}\n", "", 0]
+  end
+  started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  result = vm.exec(*args)
+  ms = 1000 * (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
+  raise result.inspect unless result.to_a.first(3) == expected
+  puts JSON.generate(name: name, workload: kind, trial: trial, cache: enabled, bytes: bytes,
+                     elapsed_ms: ms.round(3), stats: vm.wasi_cache_stats)
+end
+
+[false, true].each do |enabled|
+  Wardite::Unkernel.boot(wasi: true, wasi_cache: enabled) do |vm|
+    programs.each do |name, bytes|
+      r = vm.exec("sh", "-ec", 'cat >"$1"; chmod 700 "$1"', "install", "/tmp/#{name}", stdin: bytes)
+      raise r.stderr unless r.success?
+    end
+    raise "sleep failed" unless vm.exec("sleep", "3").success?
+    cases = programs.keys.flat_map do |name|
+      kinds = name.start_with?("compute") ? [64, 32768] : [:io]
+      kinds.map { |kind| [name, kind] }
+    end
+    (0..trials).each do |trial|
+      cases.rotate(trial).each do |name, kind|
+        measure(vm, name, kind, trial, programs.fetch(name).bytesize, enabled)
+      end
+    end
+  end
+end

@@ -62,7 +62,13 @@ module Wardite
         def close(_reason) = nil
       end
 
-      def initialize(vsock, command)
+      attr_reader :cache
+
+      def initialize(vsock, command, cache: false)
+        if cache
+          require_relative "wasi_cache"
+          @cache = WasiCache.new
+        end
         @threads = []
         @command = command
         vsock.listen_async(KwWasi::PORT) { |writer| connect(writer) }
@@ -73,8 +79,8 @@ module Wardite
       def connect(writer)
         @threads.reject! { |thread| !thread.alive? }
         return Busy.new if @threads.size >= MAX_WORKERS
-        worker = Worker.new(@command)
-        link = KwWasi.new(writer) { worker.cancel }
+        worker = Worker.new(@command, @cache)
+        link = KwWasi.new(writer, cache: @cache) { worker.cancel }
         @threads << Thread.new do
           link.serve do |start, wasm, received|
             WasiLimits.check(wasm)
@@ -86,12 +92,15 @@ module Wardite
 
       def join
         @threads.each(&:join)
+      ensure
+        @cache&.close
       end
 
       # stdin/stdout are private binary pipes. The worker only sees validated
       # START fields, module bytes and one Linux reply per WASI request.
       class Worker
-        def initialize(command)
+        def initialize(command, cache = nil)
+          @cache = cache
           @command = command
           @lock = Mutex.new
           @cancelled = false
@@ -112,6 +121,7 @@ module Wardite
           input.nonblock = output.nonblock = false
           env = {"SPINEL_WORKERS" => "2", "WARDITE_MIR_WORKERS" => "1",
                  "PATH" => "#{File.dirname(RbConfig.ruby)}:/usr/bin:/bin"}
+          env["WARDITE_UNKERNEL_WASI_CACHE"] = @cache.directory if @cache
           pid = Process.spawn(env, [@command.first, @command.first], *@command.drop(1),
                               in: input, out: output, err: File::NULL, unsetenv_others: true,
                               close_others: true, rlimit_cpu: [60, 61])
@@ -129,6 +139,11 @@ module Wardite
             raise KwWasi::ProtocolError, "bad worker frame" if length > KwWasi::MAX_FRAME
             payload = recv_io.read(length)
             raise KwWasi::ProtocolError, "short worker frame" unless payload&.bytesize == length
+            # Private worker notification. Never forward it to the guest.
+            if op.zero? && length.zero? && @cache
+              @cache.mir_hit
+              next
+            end
             if op == KwWasi::EXIT && length >= 4
               return [payload.unpack1("V"), payload.byteslice(4..)]
             end
@@ -149,6 +164,7 @@ module Wardite
             rescue Errno::ESRCH
             end
             Process.wait(pid)
+            @cache&.trim
           end
         end
       end
