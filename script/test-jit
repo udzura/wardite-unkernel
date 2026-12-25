@@ -10,6 +10,7 @@ Dir.mktmpdir do |dir|
     result = guest.exec("sh", "-c", 'i=0; while [ "$i" -lt 1500 ]; do i=$((i+1)); done; echo "$i"')
     raise "bad loop result" unless result.success? && result.stdout == "1500\n"
     stats = guest.memory_stats
+    raise "unexpected WASI service" unless stats.fetch(:kwwasi).nil?
     kernel = stats.fetch(:kernel)
     jit = stats.fetch(:kwemu)
     raise kernel.inspect unless kernel[:linear_memory_bytes] == 128 << 20 && kernel[:mir_bytecode_bytes] > 0
