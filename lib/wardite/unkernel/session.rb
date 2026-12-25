@@ -6,6 +6,7 @@ require_relative "disk"
 require_relative "tty"
 require_relative "vsock"
 require_relative "snapshot"
+require_relative "memory_stats"
 
 module Wardite
   module Unkernel
@@ -36,6 +37,9 @@ module Wardite
         @guest = guest
         @snapshot_lock = Mutex.new
         @sequence = 0
+        @memory_lock = Mutex.new
+        @memory_sequence = 0
+        @memory_requests = {}
         @restore = Snapshot.new(restore) if restore
         @data = data
         @share = share
@@ -192,6 +196,26 @@ module Wardite
         @wasi_server&.cache&.stats
       end
 
+      # Sample the VM thread over the device pipes, independently of kwtty.
+      # Discard late replies rather than returning them to a later caller.
+      def memory_stats(timeout: 5)
+        done = Queue.new
+        id = nil
+        @memory_lock.synchronize do
+          raise IOError, "guest has exited" unless alive? && !@ready.closed?
+          raise IOError, "host does not support memory statistics" unless @memory_supported
+          id = [@memory_sequence += 1].pack("V")
+          @memory_requests[id] = done
+          deliver("G", id)
+        end
+        bytes = done.pop(timeout: timeout)
+        raise EOFError, "guest exited during memory query" if !bytes && done.closed?
+        raise Timeout::Error, "memory query timed out" unless bytes
+        MemoryStats.decode(bytes)
+      ensure
+        @memory_lock.synchronize { @memory_requests.delete(id) } if id
+      end
+
       def alive?
         @thread && @thread.alive?
       end
@@ -318,6 +342,7 @@ module Wardite
         status.exitstatus || 128 + status.termsig
       ensure
         @ready.close
+        @memory_lock.synchronize { @memory_requests.each_value(&:close) }
         @snapshot_lock.synchronize { @capture[:done] << EOFError.new("guest exited during snapshot") if @capture }
         @network&.close
         @display&.close
@@ -387,6 +412,10 @@ module Wardite
           end
           @out.write([@disk ? @disk.size : 0].pack("Q<"))
         when "C", "T", "W" then capture_frame(tag, body)
+        when "G"
+          @memory_lock.synchronize do
+            @memory_requests.delete(body.byteslice(0, 4))&.push(body.byteslice(4..))
+          end
         when "A" then @display.attach(body)
         when "M" then @display.mask = body.unpack1("V")
         when "F" then @display.show(body)
@@ -403,6 +432,7 @@ module Wardite
           end
         when "R"
           raise IOError, "kwvsock unavailable" unless @vsock
+          @memory_supported = body == MemoryStats::CAPABILITY
           @ready << true
         when "V"
           @vsock.receive(body)

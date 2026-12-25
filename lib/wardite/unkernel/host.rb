@@ -64,6 +64,8 @@ module Wardite
         end
         attach(ins)
         run(ins.runtime)
+      ensure
+        @devices&.memory_stats = nil
       end
 
       # The VM's host call stays on this task's Fiber. When another task switches
@@ -157,7 +159,7 @@ module Wardite
             # kwvsock registers much earlier. Running commands alongside the
             # login shell can exhaust kwtty's 50 ms post-exit drain interval.
             link = @devices
-            link.send_frame("R", "".b) if link && @commands
+            link.send_frame("R", MemoryStats::CAPABILITY) if link && @commands
             @pending = @initial_input
           end
         end
@@ -237,6 +239,7 @@ module Wardite
         raise "no host IRQ word" unless word.is_a?(Wardite::Global)
         link.irq = word.value.value.to_i
         return unless @commands
+        link.memory_stats = MemoryStats.new(ins.runtime, @kwemu, @initrd.bytesize, @disk.bytesize)
         banner = ins.exports["linux_banner"]
         m = ins.store.memories.fetch(0)
         if banner.is_a?(Wardite::Global)
@@ -250,7 +253,7 @@ module Wardite
         @pending = @state.pending
         @ready = true
         link.send_frame("S", @state.vsock)
-        link.send_frame("R", "".b)
+        link.send_frame("R", MemoryStats::CAPABILITY)
       end
 
       def yield_once

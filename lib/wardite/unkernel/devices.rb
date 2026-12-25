@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 # rbs_inline: enabled
 
+require_relative "memory_stats"
+
 module Wardite
   module Unkernel
     # Dedicated pipes to the optional Ruby device process. The terminal stays
@@ -8,10 +10,12 @@ module Wardite
     class DeviceLink
       attr_reader :size, :reader, :frame_pending, :vsock_packets
       attr_accessor :irq, :snapshot_id
+      attr_writer :memory_stats #: MemoryStats?
 
       # @rbs @pending: Hash[Integer, Array[Integer]]
       # @rbs @done: Array[Integer]
       def reset_queues
+        @memory_stats = nil
         @pending = {}
         @done = []
         @irq = 0
@@ -220,6 +224,18 @@ module Wardite
         raise_irq(m, 3)
       end
 
+      # A failed sample must not take down the guest. An empty reply with
+      # the same request ID signals the error to the controller.
+      def report_memory(id)
+        stats = @memory_stats
+        payload = begin
+          stats ? stats.encode : "".b
+        rescue StandardError
+          "".b
+        end
+        send_frame("G", id + payload)
+      end
+
       # Read at most one pipe chunk at a time. An incomplete frame must not
       # block the VM or turn into a timer expiration.
       # @rbs m: Wardite::Memory
@@ -241,6 +257,8 @@ module Wardite
           body = @buffer.byteslice(5, length).to_s
           @buffer = @buffer.byteslice(5 + length, @buffer.bytesize).to_s
           case tag
+          when 71 # G, read-only host memory statistics
+            report_memory(body) if body.bytesize == 4
           when 80 # P, one outstanding request for the current framebuffer
             @frame_pending = true
           when 75 # K, packed kwinput events

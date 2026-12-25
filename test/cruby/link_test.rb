@@ -2,6 +2,7 @@
 
 require "minitest/autorun"
 require_relative "../../lib/wardite/unkernel/devices"
+require_relative "../../lib/wardite/unkernel/kwemu"
 
 class LinkTest < Minitest::Test
   class Memory
@@ -31,6 +32,25 @@ class LinkTest < Minitest::Test
 
   def teardown
     [@requests, @responses, @link.instance_variable_get(:@reader), @link.instance_variable_get(:@writer)].each(&:close)
+  end
+
+  def test_memory_request_preserves_guest_memory_and_separates_linked_code
+    stats = Wardite::Unkernel::MemoryStats
+    kernel = stats::RUNTIME.to_h { |key| [key, 0] }.merge(linear_memory_bytes: 1 << 33, mir_bytecode_bytes: 16)
+    linked = stats::LINKED.to_h { |key| [key, 0] }.merge(linked_instances: 1, mir_bytecode_bytes: 8)
+    vm = Struct.new(:memory_stats, :linked_memory_stats).new(kernel, linked)
+    @link.memory_stats = stats.new(vm, Wardite::Unkernel::Kwemu.new(true), 421, 1080)
+    before = @mem.bytes.dup
+    @responses.write(["G", 4, 99].pack("aVV"))
+    assert @link.pump(@mem)
+    tag, length, id = @requests.read(9).unpack("aVV")
+    assert_equal ["G", 99], [tag, id]
+    sample = stats.decode(@requests.read(length - 4))
+    assert_equal kernel, sample[:kernel]
+    assert_equal linked.merge(enabled: true, compiled: 0, failed: 0, freed: 0, active_slots: 0), sample[:kwemu]
+    assert_equal({initrd_bytes: 421, root_image_bytes: 1080}, sample[:host])
+    assert_equal before, @mem.bytes
+    refute @link.busy?
   end
 
   def test_snapshot_request_preserves_other_interrupts
