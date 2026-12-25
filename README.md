@@ -285,6 +285,7 @@ fresh arguments, environment, memory, file descriptors and worker state.
 The controller holds at most eight distinct modules totaling up to 32 MiB.
 It trims completed MIR files to 128 MiB after each worker and removes
 the private temporary directory on shutdown. Snapshots exclude both caches.
+See the [guest command timings and reproduction steps](docs/kwwasi-performance.md).
 
 ## Share one directory read-only
 
