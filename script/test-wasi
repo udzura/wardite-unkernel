@@ -24,21 +24,31 @@ Dir.mktmpdir do |dir|
   bytes = File.binread(path) + "\x00\x80\x80\x10".b + "\0" * (256 << 10)
   cached = !!ARGV.delete("--cache")
   Wardite::Unkernel.boot(wasi: true, wasi_cache: cached, runtime: ARGV.first || "spinel") do |guest|
-    initial = guest.memory_stats.fetch(:kwwasi).fetch(:cache)
+    service = guest.memory_stats.fetch(:kwwasi)
+    raise service.inspect unless service[:workers] == {active: 0, at_load: [], last_exit: nil}
+    initial = service.fetch(:cache)
     raise "unexpected initial cache" unless cached ? initial.values.all?(&:zero?) : initial.nil?
     install(guest, "/tmp/probe.wasm", bytes)
     # kwwasi flags a file as unsettled for two seconds after a change.
     guest.exec("sleep", "3") if cached
     check(guest)
+    cold = guest.memory_stats.dig(:kwwasi, :workers, :last_exit)
+    raise cold.inspect unless cold[:mir_bytecode_bytes] > 0 && !cold[:mir_cache_hit]
+    raise cold.inspect unless cold[:mir_cache_entry_bytes].positive? == cached
     if cached
       check(guest)
       stats = guest.wasi_cache_stats
       raise stats.inspect unless stats[:uploads] == 1 && stats[:transfer_hits] == 1 && stats[:mir_hits] == 1
       puts "Warm cache: #{stats.inspect}"
-      memory = guest.memory_stats.dig(:kwwasi, :cache)
+      service = guest.memory_stats.fetch(:kwwasi)
+      memory = service.fetch(:cache)
       raise memory.inspect unless memory[:wasm_modules] == 1 && memory[:wasm_bytes] == bytes.bytesize
       raise memory.inspect unless memory[:mir_files] == 1 && memory[:mir_file_bytes] > 0
+      warm = service.dig(:workers, :last_exit)
+      raise warm.inspect unless warm[:mir_cache_hit] && warm[:mir_cache_entry_bytes] == memory[:mir_file_bytes]
+      raise warm.inspect unless warm[:mir_cache_buffer_bytes] > 0
       puts "Cache sizes: #{memory.inspect}"
+      puts "Warm worker at exit: #{warm.inspect}"
     end
     install(guest, "/tmp/bad.wasm", "\0asm\1\0\0\0".b)
     bad = guest.exec("/tmp/bad.wasm", timeout: 15)
@@ -50,10 +60,18 @@ Dir.mktmpdir do |dir|
     end
     ready = guest.exec("sh", "-ec", "until test -f /tmp/ready; do sleep 0.1; done", timeout: 20)
     raise ready.inspect unless ready.success?
+    workers = guest.memory_stats.dig(:kwwasi, :workers)
+    raise workers.inspect unless workers[:active] == 1 && workers[:at_load].size == 1
+    loaded = workers[:at_load].first
+    raise loaded.inspect unless loaded[:linear_memory_bytes] > 0 && loaded[:mir_cache_hit] == cached
+    loaded.clear
+    raise "mutable worker sample" if guest.memory_stats.dig(:kwwasi, :workers, :at_load, 0).empty?
     check(guest)
     guest.exec("sh", "-ec", 'kill -9 "$(cat /tmp/pid)"')
     raise "wrong signal" unless running.value.termsig == 9
     check(guest)
+    workers = guest.memory_stats.dig(:kwwasi, :workers)
+    raise workers.inspect unless workers[:active].zero? && workers[:at_load].empty?
     if cached
       # Same path and size, different contents. A stale hit would still run
       # the earlier program instead of rejecting the invalid section.
