@@ -3,6 +3,8 @@
 module Wardite
   module Unkernel
     class WasiProgram
+      private
+
       # kwwasi uses Linux asm-generic flags on the wire, including on arm64.
       # The guest handles cwd resolution, permissions and inherited FDs.
       def status_flags(flags)

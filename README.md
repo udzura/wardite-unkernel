@@ -218,6 +218,9 @@ Executable wasm32-wasi Preview 1 commands run in separate Wardite processes
 on the host. File operations go back to the guest process over vsock port
 1021, using its Linux credentials, working directory and descriptors.
 Networking is optional. No additional runtime binary is required.
+Reads, writes, file metadata and directory changes use the guest's filesystems.
+`poll_oneoff` supports guest descriptors and realtime or monotonic timers.
+One call handles up to 4,096 subscriptions and a timeout of 2,147,483,647 ms.
 
 For example, build a command with Zig and make it available via a 9P share.
 

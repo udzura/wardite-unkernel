@@ -2,6 +2,7 @@
 
 require_relative "wasi_limits"
 require_relative "wasi_files"
+require_relative "wasi_poll"
 
 module Wardite
   module Unkernel
@@ -200,6 +201,8 @@ module Wardite
           return 21 unless m.range?(a[0], a[1])
           m.write_bytes(a[0], SecureRandom.random_bytes(a[1]))
           0
+        when :poll_oneoff
+          poll(m, a)
         when :sched_yield, :fd_advise
           0
         when :fd_read, :fd_write, :fd_pread, :fd_pwrite

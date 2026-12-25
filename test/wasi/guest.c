@@ -1,5 +1,8 @@
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +40,17 @@ int main(int argc, char **argv) {
   if (found != 1) return 8;
   struct stat st;
   if (stat("/proc", &st) || !S_ISDIR(st.st_mode)) return 9;
+  if (mkdir("/tmp/io-test", 0700)) return 11;
+  int fd = open("/tmp/io-test/a", O_RDWR | O_CREAT, 0600);
+  if (fd < 0 || pwrite(fd, "abc", 3, 1) != 3) return 12;
+  if (pread(fd, buf, 3, 1) != 3 || memcmp(buf, "abc", 3)) return 13;
+  struct pollfd p = {.fd = fd, .events = POLLIN};
+  if (poll(&p, 1, 100) != 1 || !(p.revents & POLLIN)) return 14;
+  struct timespec delay = {0, 2000000};
+  if (nanosleep(&delay, NULL)) return 15;
+  if (ftruncate(fd, 1) || close(fd)) return 16;
+  if (rename("/tmp/io-test/a", "/tmp/io-test/b")) return 17;
+  if (unlink("/tmp/io-test/b") || rmdir("/tmp/io-test")) return 18;
   fprintf(stderr, "procfs OK\n");
   return 7;
 }
