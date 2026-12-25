@@ -1,6 +1,12 @@
 # frozen_string_literal: true
 
 require_relative "wardite-unkernel"
+require_relative "lib/wardite/unkernel/wasi_program"
+
+if ARGV[0] == "--wasi-worker"
+  Wardite::Unkernel::WasiProgram.new.run
+  exit 0
+end
 
 unless RUBY_ENGINE == "spinel"
   abort "Use CRuby or Spinel" unless RUBY_ENGINE == "ruby"
