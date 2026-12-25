@@ -2,7 +2,7 @@
 set -eu
 for arg in "$@"; do
   case "$arg" in
-    --xkb-cache|--host-cursor|--display|--pointer|--pointer=*|--net|--share|--share=*|--exec|--data|--data=*) exec ruby "$(dirname "$0")/script/devices.rb" "$@" ;;
+    --wasi|--xkb-cache|--host-cursor|--display|--pointer|--pointer=*|--net|--share|--share=*|--exec|--data|--data=*) exec ruby "$(dirname "$0")/script/devices.rb" "$@" ;;
   esac
 done
 
@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 . ./script/fetch.sh
 
 usage() {
-  echo "usage: ./run [--runtime spinel|cruby|yjit] [base|alpine] [--console|--measure] [--data FILE] [--share DIR] [--net] [--display] [--pointer MODE] [--host-cursor] [--kwemu-jit] [--xkb-cache] [--exec COMMAND ARG...]"
+  echo "usage: ./run [--runtime spinel|cruby|yjit] [base|alpine] [--console|--measure] [--data FILE] [--share DIR] [--net] [--wasi] [--display] [--pointer MODE] [--host-cursor] [--kwemu-jit] [--xkb-cache] [--exec COMMAND ARG...]"
 }
 
 invalid() {
@@ -32,7 +32,7 @@ while [ "$#" -gt 0 ]; do
       esac ;;
     base|alpine) [ -z "$guest" ] || invalid; guest=$1 ;;
     --kwemu-jit) export WARDITE_KWEMU_JIT=1 ;;
-    --console|--measure) [ -z "$mode" ] || invalid; mode=$1 ;;
+    --wasi-worker|--console|--measure) [ -z "$mode" ] || invalid; mode=$1 ;;
     -h|--help) usage; exit 0 ;;
     *) invalid ;;
   esac
@@ -41,7 +41,11 @@ done
 runtime=${runtime:-spinel}
 guest=${guest:-alpine}
 
-fetch_guest build "$guest"
+if [ "$mode" = --wasi-worker ]; then
+  guest=--wasi-worker
+else
+  fetch_guest build "$guest"
+fi
 
 unset WARDITE_MIR_JIT RUBY_YJIT_ENABLE RUBY_ZJIT_ENABLE RUBYOPT RUBYLIB
 export SPINEL_WORKERS=2 WARDITE_MIR_WORKERS=1
