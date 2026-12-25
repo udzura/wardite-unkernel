@@ -59,8 +59,11 @@ module Wardite
         Wardite::WasiSnapshotPreview1::IMPORT_PARAMETERS.each_key do |name|
           bind(wasi, name)
         end
+        directory = ENV["WARDITE_UNKERNEL_WASI_CACHE"]
         instance = Wardite::BinaryLoader.load_from_buffer(StringIO.new(bytes),
-          enable_wasi: false, import_object: {wasi_snapshot_preview1: wasi})
+          enable_wasi: false, import_object: {wasi_snapshot_preview1: wasi},
+          mir_cache: directory, mir_cache_verify: :sha256)
+        send_frame(0, "".b) if directory && instance.runtime.mir_cache_hit
         instance.store.memories.each do |m|
           m.max = [m.max || WasiLimits::PAGES, WasiLimits::PAGES].min
         end

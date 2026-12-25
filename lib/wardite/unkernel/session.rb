@@ -18,7 +18,8 @@ module Wardite
                      share_target: "/mnt/host", forwards: {}, kwnet_path: nil,
                      display: false, pointer: :auto, host_cursor: false,
                      kwemu_jit: false, xkb_cache: false, commands: false, idle_gc: false,
-                     wasi: false, wasi_command: nil, restore: nil, timeout: 600, log: File::NULL, host_command: nil, console_io: nil)
+                     wasi: false, wasi_cache: false, wasi_command: nil,
+                     restore: nil, timeout: 600, log: File::NULL, host_command: nil, console_io: nil)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
         raise ArgumentError, "XKB cache requires Alpine" if xkb_cache && guest != "alpine"
@@ -57,6 +58,8 @@ module Wardite
         @show_display = display
         @console = console || !console_io.nil?
         @console_io = console_io
+        raise ArgumentError, "wasi_cache requires wasi: true" if wasi_cache && !wasi
+        @wasi_cache = wasi_cache
         if wasi
           require_relative "wasi_server"
           if wasi_command
@@ -184,6 +187,10 @@ module Wardite
         devices
       end
       private :snapshot_devices, :capture_once
+
+      def wasi_cache_stats
+        @wasi_server&.cache&.stats
+      end
 
       def alive?
         @thread && @thread.alive?
@@ -388,7 +395,7 @@ module Wardite
           Kwnet.transmit(body) { |frame| @network.write(frame) }
         when "S"
           @vsock = Vsock.new(*body.unpack("V2")) { |packet| deliver("V", packet) }
-          @wasi_server = WasiServer.new(@vsock, @wasi_command) if @wasi_command
+          @wasi_server = WasiServer.new(@vsock, @wasi_command, cache: @wasi_cache) if @wasi_command
           @vsock.restore_commands(@restore.services.fetch("commands", [])) if @restore
           if @root
             @vsock.listen(NineP::PORT) { NineP.new(@root) }

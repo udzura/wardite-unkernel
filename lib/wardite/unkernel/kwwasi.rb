@@ -16,7 +16,8 @@ module Wardite
       MAX_FRAME = 2 << 20
       class ProtocolError < IOError; end
 
-      def initialize(writer, &on_close)
+      def initialize(writer, cache: nil, &on_close)
+        @cache = cache
         @on_close = on_close
         @writer = writer
         @lock = Mutex.new
@@ -48,17 +49,13 @@ module Wardite
         raise ProtocolError, "expected START" unless op == START
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)
         size = validate_start(start)
-        send_frame(MODULE, [1].pack("V") + SecureRandom.random_bytes(16))
-        wasm = +"".b
-        while wasm.bytesize < size
-          op, bytes = read_frame(CHUNK)
-          unless op == DATA && !bytes.empty? && bytes.bytesize <= size - wasm.bytesize
-            raise ProtocolError, "invalid module chunk"
-          end
-          wasm << bytes
+        identity = start.byteslice(16, 48)
+        wasm = @cache&.fetch(identity)
+        send_frame(MODULE, [wasm ? 0 : 1].pack("V") + SecureRandom.random_bytes(16))
+        unless wasm
+          wasm, final = receive_module(size)
+          @cache&.remember(identity, final, wasm)
         end
-        op, identity = read_frame(48)
-        raise ProtocolError, "expected END" unless op == END_FRAME && identity.bytesize == 48
         @deadline = nil
         status, message = yield(start, wasm, started)
         finish(status, message)
@@ -78,6 +75,20 @@ module Wardite
       end
 
       private
+
+      def receive_module(size)
+        wasm = +"".b
+        while wasm.bytesize < size
+          op, bytes = read_frame(CHUNK)
+          unless op == DATA && !bytes.empty? && bytes.bytesize <= size - wasm.bytesize
+            raise ProtocolError, "invalid module chunk"
+          end
+          wasm << bytes
+        end
+        op, identity = read_frame(48)
+        raise ProtocolError, "expected END" unless op == END_FRAME && identity.bytesize == 48
+        [wasm, identity]
+      end
 
       def cancel
         return if @closed

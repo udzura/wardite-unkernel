@@ -22,9 +22,18 @@ Dir.mktmpdir do |dir|
   system("zig", "cc", "-target", "wasm32-wasi", "-mcpu=generic", "-O2", "-s", source, "-o", path, exception: true)
   # A custom section extends the upload beyond one 256 KiB DATA frame.
   bytes = File.binread(path) + "\x00\x80\x80\x10".b + "\0" * (256 << 10)
-  Wardite::Unkernel.boot(wasi: true, runtime: ARGV.first || "spinel") do |guest|
+  cached = !!ARGV.delete("--cache")
+  Wardite::Unkernel.boot(wasi: true, wasi_cache: cached, runtime: ARGV.first || "spinel") do |guest|
     install(guest, "/tmp/probe.wasm", bytes)
+    # kwwasi flags a file as unsettled for two seconds after a change.
+    guest.exec("sleep", "3") if cached
     check(guest)
+    if cached
+      check(guest)
+      stats = guest.wasi_cache_stats
+      raise stats.inspect unless stats[:uploads] == 1 && stats[:transfer_hits] == 1 && stats[:mir_hits] == 1
+      puts "Warm cache: #{stats.inspect}"
+    end
     install(guest, "/tmp/bad.wasm", "\0asm\1\0\0\0".b)
     bad = guest.exec("/tmp/bad.wasm", timeout: 15)
     raise bad.inspect unless bad.exitstatus == 126 && bad.stderr.include?("kwwasi:")
@@ -39,6 +48,14 @@ Dir.mktmpdir do |dir|
     guest.exec("sh", "-ec", 'kill -9 "$(cat /tmp/pid)"')
     raise "wrong signal" unless running.value.termsig == 9
     check(guest)
+    if cached
+      # Same path and size, different contents. A stale hit would still run
+      # the earlier program instead of rejecting the invalid section.
+      changed = bytes.dup
+      changed.setbyte(8, 255)
+      install(guest, "/tmp/probe.wasm", changed)
+      raise "stale module" unless guest.exec("/tmp/probe.wasm").exitstatus == 126
+    end
   end
   puts "Alpine kwwasi OK (#{bytes.bytesize} bytes, procfs, concurrent requests, SIGKILL)"
 end
