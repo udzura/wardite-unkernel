@@ -2,6 +2,7 @@
 
 require_relative "wasi_limits"
 require_relative "wasi_files"
+require_relative "wasi_poll"
 
 module Wardite
   module Unkernel
@@ -143,7 +144,9 @@ module Wardite
       # @rbs m: Wardite::Memory
       # @rbs a: Array[Integer]
       def transfer(m, a, write)
-        fd, iov, count, out = a
+        fd, iov, count = a
+        out = a.last
+        positioned = a.size == 5
         return 28 if count > 1024
         return 21 unless m.range?(iov, count * 8) && m.range?(out, 4)
         data = "".b
@@ -159,12 +162,15 @@ module Wardite
           length += size
         end
         if write
-          err = request(18, [fd].pack("V") + data)
+          header = positioned ? [fd, a[3]].pack("VQ<") : [fd].pack("V")
+          err = request(positioned ? 19 : 18, header + data)
           return err unless err == 0
           return 29 unless @response.bytesize == 4 && @response.unpack1("V") <= length
           m.write_bytes(out, @response)
         else
-          err = request(16, [fd, length].pack("V2"))
+          header = [fd, length].pack("V2")
+          header << [a[3]].pack("Q<") if positioned
+          err = request(positioned ? 17 : 16, header)
           return err unless err == 0
           return 29 if @response.bytesize > length
           offset = 0
@@ -195,10 +201,12 @@ module Wardite
           return 21 unless m.range?(a[0], a[1])
           m.write_bytes(a[0], SecureRandom.random_bytes(a[1]))
           0
+        when :poll_oneoff
+          poll(m, a)
         when :sched_yield, :fd_advise
           0
-        when :fd_read, :fd_write
-          transfer(m, a, name == :fd_write)
+        when :fd_read, :fd_write, :fd_pread, :fd_pwrite
+          transfer(m, a, name == :fd_write || name == :fd_pwrite)
         when :fd_close
           err = request(21, [a[0]].pack("V"))
           @preopen = -1 if err == 0 && a[0] == @preopen

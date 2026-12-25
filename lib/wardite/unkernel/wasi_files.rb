@@ -3,6 +3,8 @@
 module Wardite
   module Unkernel
     class WasiProgram
+      private
+
       # kwwasi uses Linux asm-generic flags on the wire, including on arm64.
       # The guest handles cwd resolution, permissions and inherited FDs.
       def status_flags(flags)
@@ -143,6 +145,67 @@ module Wardite
           return 21 unless m.range?(a[1], a[2])
           return 37 if a[2] > 4096
           copy_reply(m, 31, [fd].pack("V") + m.read_bytes(a[1], a[2]), a[3], a[4], a[5])
+        else
+          change_file(name, m, a)
+        end
+      end
+
+      # @rbs m: Wardite::Memory
+      # @rbs a: Array[Integer]
+      def change_file(name, m, a)
+        fd = a[0]
+        case name
+        when :fd_fdstat_set_flags
+          return 28 if a[1] > 31
+          request(24, [fd, status_flags(a[1])].pack("V2"))
+        when :fd_filestat_set_size
+          request(33, [fd, a[1]].pack("VQ<"))
+        when :fd_sync, :fd_datasync
+          request(34, [fd, name == :fd_datasync ? 1 : 0].pack("V2"))
+        when :fd_renumber
+          err = request(38, [fd, a[1]].pack("V2"))
+          if err == 0
+            if fd == @preopen
+              @preopen = a[1]
+            elsif a[1] == @preopen
+              @preopen = -1
+            end
+          end
+          err
+        when :path_create_directory, :path_remove_directory, :path_unlink_file
+          return 21 unless m.range?(a[1], a[2])
+          return 37 if a[2] > 4096
+          path = m.read_bytes(a[1], a[2])
+          return request(28, [fd].pack("V") + path) if name == :path_create_directory
+          flags = name == :path_remove_directory ? 0x200 : 0
+          request(29, [fd, flags].pack("V2") + path)
+        when :path_filestat_set_times
+          return 21 unless m.range?(a[2], a[3])
+          return 37 if a[3] > 4096
+          return 44 if a[3] == 0
+          flags = a[6]
+          return 28 if flags > 15 || flags & 3 == 3 || flags & 12 == 12
+          atime = flags & 2 != 0 ? -1 : (flags & 1 != 0 ? a[4] : -2)
+          mtime = flags & 8 != 0 ? -1 : (flags & 4 != 0 ? a[5] : -2)
+          lookup = a[1] & 1 == 0 ? 0x100 : 0
+          request(35, [fd, lookup, atime, mtime].pack("V2Q<2") + m.read_bytes(a[2], a[3]))
+        when :path_rename, :path_link, :path_symlink
+          # All two-path requests end in two length-prefixed strings.
+          if name == :path_rename
+            op, i = 30, 1
+            prefix = [fd, a[3]].pack("V2")
+          elsif name == :path_link
+            op, i = 36, 2
+            prefix = [fd, a[4], a[1] & 1 == 0 ? 0 : 0x400].pack("V3")
+          else
+            op, i = 32, 0
+            prefix = [a[2]].pack("V")
+          end
+          return 21 unless m.range?(a[i], a[i + 1]) && m.range?(a[i + 3], a[i + 4])
+          return 37 if a[i + 1] > 4096 || a[i + 4] > 4096
+          old = m.read_bytes(a[i], a[i + 1])
+          path = m.read_bytes(a[i + 3], a[i + 4])
+          request(op, prefix + [old.bytesize].pack("V") + old + [path.bytesize].pack("V") + path)
         else
           52 # ENOSYS
         end
