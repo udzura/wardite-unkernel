@@ -87,3 +87,30 @@ class VsockTest < Minitest::Test
     assert_raises(ArgumentError) { Tty.new(["a\0b"], "", "") }
   end
 end
+
+class AsyncVsockTest < Minitest::Test
+  include Wardite::Unkernel
+
+  def deliver(op, window: 4, ack: 0)
+    @vsock.receive([3, 2, 4097, 1021, 0, 1, op, 0, window, ack].pack(Vsock::HEADER))
+  end
+
+  def test_delayed_replies_follow_credits_and_cannot_cross_connections
+    packets = []
+    writers = []
+    @vsock = Vsock.new(3, 47) { |packet| packets << packet.byteslice(44..) }
+    @vsock.listen_async(1021) { |writer| writers << writer; Tty::Drain.new }
+    deliver(Vsock::REQUEST)
+    assert Thread.new { writers.first.call("abcdef") }.value
+    assert_equal ["", "abc", "d"], packets
+    deliver(Vsock::CREDIT, ack: 2)
+    assert_equal "ef", packets.last
+    deliver(Vsock::RESET)
+    deliver(Vsock::REQUEST)
+    refute writers.first.call("late")
+    assert writers.last.call("new")
+    assert_equal ["", "abc", "d", "ef", "", "new"], packets
+    @vsock.close
+    refute writers.last.call("after shutdown")
+  end
+end

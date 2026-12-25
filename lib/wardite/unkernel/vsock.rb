@@ -13,12 +13,13 @@ module Wardite
       REQUEST, RESPONSE, RESET, SHUTDOWN, DATA, CREDIT, QUERY = (1..7).to_a
 
       class Stream
-        attr_reader :local, :remote, :service
+        attr_reader :local, :remote
+        attr_accessor :service, :window, :forwarded
         attr_accessor :sent, :consumed, :advertised, :pending, :connected
 
         def initialize(local, remote, service)
           @local, @remote, @service = local, remote, service
-          @sent = @consumed = @advertised = 0
+          @sent = @consumed = @advertised = @window = @forwarded = 0
           @pending = +"".b
           @connected = false
         end
@@ -48,7 +49,15 @@ module Wardite
       end
 
       def listen(port, &factory)
-        @lock.synchronize { @listeners[port] = factory }
+        @lock.synchronize { @listeners[port] = -> (_stream) { factory.call } }
+      end
+
+      # The writer may run on a service thread after feed returns. Never
+      # call it inline from a service callback (which holds the vsock lock).
+      def listen_async(port, &factory)
+        @lock.synchronize do
+          @listeners[port] = -> (stream) { factory.call(-> (bytes) { write(stream, bytes) }) }
+        end
       end
 
       # Both ends count host-to-guest packets from zero at each boot.
@@ -92,7 +101,8 @@ module Wardite
       def restore_service(port, state)
         @lock.synchronize do
           remote = state.fetch("remote")
-          stream = Stream.new(port, remote, @listeners.fetch(port).call)
+          stream = Stream.new(port, remote, nil)
+          stream.service = @listeners.fetch(port).call(stream)
           stream.resume(state)
           stream.service.restore(state.fetch("service"))
           @streams[[port, remote]] = stream
@@ -133,7 +143,9 @@ module Wardite
           key = [local, remote]
           stream = @streams[key]
           if !stream && op == REQUEST && @listeners[local] && @streams.size < 64
-            @streams[key] = stream = Stream.new(local, remote, @listeners.fetch(local).call)
+            @streams[key] = stream = Stream.new(local, remote, nil)
+            stream.service = @listeners.fetch(local).call(stream)
+            stream.window, stream.forwarded = window, forwarded
             stream.connected = true
             emit(stream, RESPONSE)
             return
@@ -165,13 +177,8 @@ module Wardite
             stream.service.close(:closed)
             return
           end
-          available = window - ((stream.sent - forwarded) & MASK)
-          while available > 0 && !stream.pending.empty?
-            chunk = stream.pending.slice!(0, [available, @payload].min)
-            emit(stream, DATA, chunk)
-            stream.sent = (stream.sent + chunk.bytesize) & MASK
-            available -= chunk.bytesize
-          end
+          stream.window, stream.forwarded = window, forwarded
+          flush(stream)
           # Every response piggybacks the consumed count. A separate IRQ
           # for each small read can delay kwtty while it drains the pipes.
           unreported = (stream.consumed - stream.advertised) & MASK
@@ -181,6 +188,26 @@ module Wardite
       end
 
       private
+
+      def write(stream, bytes)
+        @lock.synchronize do
+          # The guest may already have reused the same pair of ports.
+          return false unless @streams[[stream.local, stream.remote]].equal?(stream)
+          stream.pending << bytes
+          flush(stream)
+          true
+        end
+      end
+
+      def flush(stream)
+        available = stream.window - ((stream.sent - stream.forwarded) & MASK)
+        while available > 0 && !stream.pending.empty?
+          chunk = stream.pending.slice!(0, [available, @payload].min)
+          emit(stream, DATA, chunk)
+          stream.sent = (stream.sent + chunk.bytesize) & MASK
+          available -= chunk.bytesize
+        end
+      end
 
       def emit(stream, op, bytes = "".b)
         stream.advertised = stream.consumed
