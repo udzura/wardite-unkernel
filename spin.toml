@@ -4,4 +4,4 @@ version = "0.4.1"
 exclude = ["native", "probes"]
 
 [dependencies]
-wardite = { git = "https://github.com/udzura/wardite.git", ref = "v1.5.0" }
+wardite = { git = "https://github.com/udzura/wardite.git", ref = "main" }
