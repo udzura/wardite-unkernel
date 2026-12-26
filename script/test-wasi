@@ -16,12 +16,17 @@ def check(guest)
   end
 end
 
-Dir.mktmpdir do |dir|
-  path = File.join(dir, "guest.wasm")
-  source = File.expand_path("../test/wasi/guest.c", __dir__)
+def compile(dir, name)
+  path = File.join(dir, "#{name}.wasm")
+  source = File.expand_path("../test/wasi/#{name}.c", __dir__)
   system("zig", "cc", "-target", "wasm32-wasi", "-mcpu=generic", "-O2", "-s", source, "-o", path, exception: true)
+  File.binread(path)
+end
+
+Dir.mktmpdir do |dir|
   # A custom section extends the upload beyond one 256 KiB DATA frame.
-  bytes = File.binread(path) + "\x00\x80\x80\x10".b + "\0" * (256 << 10)
+  bytes = compile(dir, "guest") + "\x00\x80\x80\x10".b + "\0" * (256 << 10)
+  seek = compile(dir, "seek")
   cached = !!ARGV.delete("--cache")
   Wardite::Unkernel.boot(wasi: true, wasi_cache: cached, runtime: ARGV.first || "spinel") do |guest|
     service = guest.memory_stats.fetch(:kwwasi)
@@ -29,6 +34,7 @@ Dir.mktmpdir do |dir|
     initial = service.fetch(:cache)
     raise "unexpected initial cache" unless cached ? initial.values.all?(&:zero?) : initial.nil?
     install(guest, "/tmp/probe.wasm", bytes)
+    install(guest, "/tmp/seek.wasm", seek)
     # kwwasi flags a file as unsettled for two seconds after a change.
     guest.exec("sleep", "3") if cached
     check(guest)
@@ -49,6 +55,12 @@ Dir.mktmpdir do |dir|
       raise warm.inspect unless warm[:mir_cache_buffer_bytes] > 0
       puts "Cache sizes: #{memory.inspect}"
       puts "Warm worker at exit: #{warm.inspect}"
+    end
+    (cached ? 2 : 1).times do |i|
+      result = guest.exec("/tmp/seek.wasm", timeout: 30)
+      raise "seek regression: #{result.inspect}" unless result.success?
+      hit = guest.memory_stats.dig(:kwwasi, :workers, :last_exit, :mir_cache_hit)
+      raise "unexpected seek cache hit: #{hit.inspect}" unless hit == (i == 1)
     end
     install(guest, "/tmp/bad.wasm", "\0asm\1\0\0\0".b)
     bad = guest.exec("/tmp/bad.wasm", timeout: 15)
