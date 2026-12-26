@@ -304,6 +304,8 @@ return 126, and a trap while running the command returns 134.
 Run `./script/test-wasi` with Zig on PATH for the Alpine integration test.
 After a Spinel build, `./script/test-wasi-worker` also tests the worker
 directly using `wat2wasm` from WABT.
+See [backward seeks and buffered file closes](docs/kwwasi-seek.md) for
+the regression tests and the signed offset conversion.
 
 ### Cache repeated WASI commands
 

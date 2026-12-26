@@ -94,7 +94,15 @@ module Wardite
       # @rbs name: Symbol
       def bind(wasi, name)
         wasi.override(name, -> (store, args) {
-          values = args.map { |arg| arg.value.to_i }
+          values = args.map do |arg|
+            # fd_seek's only i64 is a signed delta. Interpret its bits before
+            # Spinel narrows the unsigned Wardite value to a machine integer.
+            if name == :fd_seek && arg.is_a?(Wardite::I64)
+              arg.value_s.to_i
+            else
+              arg.value.to_i
+            end
+          end
           if name == :proc_exit
             finish(values.fetch(0), "")
             exit 0

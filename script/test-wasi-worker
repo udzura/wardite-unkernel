@@ -54,6 +54,31 @@ def run(worker, command, link, start, program, expected)
 end
 run(worker, command, link, start, program, 7)
 raise requests.inspect unless requests == [[16, [0, 4].pack("V2")], [18, [1].pack("V") + "arg\0X=1\0test"]]
+
+# Exercise the actual boxed import, including deltas too large for a real test file.
+seek = Object.new
+offsets = []
+seek.define_singleton_method(:exchange) do |op, bytes|
+  raise "unexpected seek request" unless op == 20 && bytes.bytesize == 16
+  fd, whence, offset = bytes.unpack("V2q<")
+  raise "unexpected seek arguments" unless fd == 4 && whence == 1
+  offsets << offset
+  [0, 17].pack("VQ<")
+end
+deltas = [-1, -(1 << 63), (1 << 63) - 1]
+deltas.each do |delta|
+  program = wasm(<<~WAT)
+    (module
+      (import "wasi_snapshot_preview1" "fd_seek" (func $seek (param i32 i64 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "_start")
+        i32.const 4 i64.const #{delta} i32.const 1 i32.const 0 call $seek if unreachable end
+        i32.const 0 i64.load i64.const 17 i64.ne if unreachable end))
+  WAT
+  run(worker, command, seek, start, program, 0)
+end
+raise offsets.inspect unless offsets == deltas
+
 run(worker, command, link, start, wasm('(module (func (export "_start")))'), 0)
 run(worker, command, link, start, wasm('(module (func (export "_start") unreachable))'), 134)
 run(worker, command, link, start, wasm('(module (import "env" "bad" (func)) (func (export "_start")))'), 126)

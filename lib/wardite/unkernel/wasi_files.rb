@@ -129,7 +129,7 @@ module Wardite
           scalar(m, 20, [fd, 1, 0].pack("V2Q<"), a[1], 8)
         when :fd_seek
           return 28 if a[2] > 2
-          scalar(m, 20, [fd, a[2], a[1]].pack("V2Q<"), a[3], 8)
+          scalar(m, 20, [fd, a[2], a[1]].pack("V2q<"), a[3], 8)
         when :path_open, :path_filestat_get
           return 21 unless m.range?(a[2], a[3])
           return 37 if a[3] > 4096
