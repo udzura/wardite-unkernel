@@ -38,7 +38,7 @@ unpack_gem() (
 )
 
 # Pin the standalone build while spin.toml tracks Wardite main for memory_stats.
-wardite_rev=0e1bb2747733450e75c115a02ae26d66fb14913b
+wardite_rev=3917f8a9be062e6477b88c1c637b42ef725c13ef
 # spin scans the project for .rbs sidecars. Keep downloaded sources,
 # including the compiler's intentionally invalid test fixtures, out of it.
 wardite=build/.toolchain/wardite-$wardite_rev
@@ -46,7 +46,7 @@ fetch_wardite() (
   set -eu
   mkdir -p build/.toolchain
   if [ -d "$wardite" ]; then exit; fi
-  fetch_file "$wardite.tar.gz" 0bc8ae13e9748ef6e15a1680b0df73c9c28bd291685040708e3f11c47030a51e \
+  fetch_file "$wardite.tar.gz" fef490f99d4a1b4e69c779226844681f1f59e93bab8534e5124bb7da339844a2 \
     "https://codeload.github.com/udzura/wardite/tar.gz/$wardite_rev"
   tmp=$(mktemp -d build/wardite.XXXXXXXX)
   trap 'rm -rf "$tmp"' EXIT

@@ -15,7 +15,7 @@ module Wardite
       # @rbs @pending: Hash[Integer, Array[Integer]]
       # @rbs @done: Array[Integer]
       def reset_queues
-        @memory_stats = nil
+        self.memory_stats = nil
         @pending = {}
         @done = []
         @irq = 0

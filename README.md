@@ -90,7 +90,7 @@ Each call returns a fresh hash suitable for JSON serialization.
 
 | Section | What it measures |
 | --- | --- |
-| `:kernel` | [Wardite runtime counters](https://github.com/udzura/wardite/blob/0e1bb2747733450e75c115a02ae26d66fb14913b/docs/memory-stats.md) for the kernel, including guest-visible linear memory, function counts, MIR, serialized buffers and WMIR mappings. |
+| `:kernel` | [Wardite runtime counters](https://github.com/udzura/wardite/blob/3917f8a9be062e6477b88c1c637b42ef725c13ef/docs/memory-stats.md) for the kernel, including guest-visible linear memory, function counts, MIR, serialized buffers and WMIR mappings. |
 | `:kwemu` | `linked_memory_stats` for generated Wasm still installed in the kernel table. Each linked instance counts once, excluding the shared kernel memory. Includes `enabled`, current `active_slots` and lifetime `compiled`, `failed` and `freed` counts. |
 | `:host` | Initramfs and read-only root image bytes held by the VM host. |
 | `:kwwasi` | Statistics for the WASI service, or `nil` when the service is off. |
@@ -573,7 +573,7 @@ Copyright 2026 Uchio Kondo.
 
 The host code is licensed under [Apache-2.0](LICENSE). The upstream projects and downloaded images retain their own licenses.
 
-- The standalone host pins [Wardite `0e1bb27`](https://github.com/udzura/wardite/commit/0e1bb2747733450e75c115a02ae26d66fb14913b). The development package temporarily tracks Wardite `main` for `memory_stats` and `linked_memory_stats` until the next release. The original timings above used Wardite 1.4.1.
+- The standalone host pins [Wardite `3917f8a`](https://github.com/udzura/wardite/commit/3917f8a9be062e6477b88c1c637b42ef725c13ef). The development package temporarily tracks Wardite `main` for `memory_stats` and `linked_memory_stats` until the next release. The original timings above used Wardite 1.4.1.
 - [Spinel 77dfbc208](https://github.com/matz/spinel/tree/77dfbc2081cee73957a1446cab9279d935549f6a) with Prism 1.9.0 and RBS 4.3.0.
 - [unkernel v0.3.0-261211-8c60aa6](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6) with Linux 7.3.8+ and optional Alpine 3.24.4. See [upstream third-party notices](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/THIRD-PARTY.md).
 
