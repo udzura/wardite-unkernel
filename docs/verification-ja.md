@@ -15,7 +15,7 @@ wardite-unkernel = { git = "https://github.com/udzura/wardite-unkernel.git", ref
 
 ## 拡張ホストでの検証
 
-単体ビルドは [Wardite `efbde27`](https://github.com/udzura/wardite/commit/efbde27d2a351e0034b03c4da12ecda005094fe4) に固定している。開発版の `spin.toml` は `memory_stats` と `linked_memory_stats` を利用できるよう、一時的に Wardite の `main` を参照する。
+単体ビルドは [Wardite `3917f8a`](https://github.com/udzura/wardite/commit/3917f8a9be062e6477b88c1c637b42ef725c13ef) に固定している。開発版の `spin.toml` は `memory_stats` と `linked_memory_stats` を利用できるよう、一時的に Wardite の `main` を参照する。
 
 カーネルの import と起動用セクションはロード時に取得する。オプション指定時は、CRuby のプロセスが専用のパイプで VM と通信する。各機能の使い方と追加の依存は [README](../README.md#keep-guest-files) を参照。
 

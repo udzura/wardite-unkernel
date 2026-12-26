@@ -4,13 +4,13 @@ cd "$(dirname "$0")"
 . ./script/fetch.sh
 mkdir -p build/.toolchain
 
-# Use the same Spinel revision and runtime inputs as Wardite 1.5.0.
-pin=2fd3bb6c2de760604359e48ec71d78b7be4b95f2
+# Match Wardite's compiler and Spinel's Prism and RBS versions.
+pin=77dfbc2081cee73957a1446cab9279d935549f6a
 spinel="build/.toolchain/spinel-$pin"
 
 fetch_wardite
 if [ ! -d "$spinel" ]; then
-  fetch_file "$spinel.tar.gz" b3f4a43a1f0a4591f43e558b125ff59508da02154c77951de5663efeefb6ed24 \
+  fetch_file "$spinel.tar.gz" f77a31b62755fa26075c9bb2042517e2270c6bc9555692ee51276d0e938f8bf6 \
     "https://codeload.github.com/matz/spinel/tar.gz/$pin"
   (
     tmp=$(mktemp -d build/spinel.XXXXXXXX)
@@ -20,7 +20,7 @@ if [ ! -d "$spinel" ]; then
   )
 fi
 unpack_gem prism-1.9.0 "$spinel/vendor/prism" 7b530c6a9f92c24300014919c9dcbc055bf4cdf51ec30aed099b06cd6674ef85
-unpack_gem rbs-4.0.1 "$spinel/vendor/rbs" e237fd49787fb265bf0f389f2f0f5788fdcdf1f49bb54b4f7952cea904162a07
+unpack_gem rbs-4.3.0 "$spinel/vendor/rbs" b8d2b93b10b13599251ffc47545773b10856ca42be83b1339c743e28ed4c9ee0
 
 # Keep the compiler from reporting the parent repository's Git revision.
 printf '%.9s\nunreleased\n' "$pin" > "$spinel/.spinel-dist"
@@ -35,7 +35,7 @@ fi
 echo "Building Spinel and Wardite host (details in build/compile.log)" >&2
 build_host() {
   make -C "$spinel" -j2 NO_CCACHE=1 bin/spinel lib/libspinel_rt.a \
-    lib/libspinel_rt_mt.a packages/stringio/sp_stringio_mt.o &&
+    lib/libspinel_rt_mt.a packages/stringio/sp_stringio_mt.o packages/etc/sp_etc_mt.o &&
   "$spinel/bin/spinel" -I "$PWD/$wardite/lib" --strict-require \
     --cc="$CC" --jobs=2 --split-parts=6 -O2 host.rb -o build/wardite-unkernel
 }
