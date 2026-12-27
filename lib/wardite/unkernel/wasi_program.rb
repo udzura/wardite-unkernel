@@ -30,6 +30,7 @@ module Wardite
       # @rbs @stats_runtime: Wardite::Efflorescence::VM?
       def initialize
         @stats_runtime = nil
+        @profile_execution = false
         @args = []
         @env = []
         @response = "".b
@@ -63,9 +64,22 @@ module Wardite
           bind(wasi, name)
         end
         directory = ENV["WARDITE_UNKERNEL_WASI_CACHE"]
-        instance = Wardite::BinaryLoader.load_from_buffer(StringIO.new(bytes),
-          enable_wasi: false, import_object: {wasi_snapshot_preview1: wasi},
-          mir_cache: directory, mir_cache_verify: :sha256)
+        profiling = ENV["WARDITE_UNKERNEL_WASI_PROFILE"] == "phases-v1"
+        if profiling
+          checkpoint("PB")
+          # BinaryLoader calls the host hook after parsing sections, before
+          # instantiating the module. Leave the normal import path untouched.
+          instance = Wardite::BinaryLoader.load_from_buffer(StringIO.new(bytes),
+            enable_wasi: false, mir_cache: directory, mir_cache_verify: :sha256,
+            host: -> (_info) do
+              checkpoint("PD")
+              {wasi_snapshot_preview1: wasi}
+            end)
+        else
+          instance = Wardite::BinaryLoader.load_from_buffer(StringIO.new(bytes),
+            enable_wasi: false, import_object: {wasi_snapshot_preview1: wasi},
+            mir_cache: directory, mir_cache_verify: :sha256)
+        end
         send_frame(0, "".b) if directory && instance.runtime.mir_cache_hit
         instance.store.memories.each do |m|
           m.max = [m.max || WasiLimits::PAGES, WasiLimits::PAGES].min
@@ -81,6 +95,8 @@ module Wardite
           @stats_runtime = instance.runtime
           report_memory("L")
         end
+        checkpoint("PR") if profiling
+        @profile_execution = profiling
         running = true
         instance.runtime.call_unboxed("_start", [])
         finish(0, "")
@@ -135,7 +151,17 @@ module Wardite
         send_frame(0, phase + bytes)
       end
 
+      # Synchronize only on the private worker pipes when explicitly requested.
+      def checkpoint(tag)
+        send_frame(0, tag)
+        raise "bad profiling acknowledgement" unless read_exactly(1) == "!"
+      end
+
       def finish(status, message)
+        if @profile_execution
+          @profile_execution = false
+          checkpoint("PX")
+        end
         report_memory("E")
         send_frame(3, [status].pack("V") + message.b)
       end
