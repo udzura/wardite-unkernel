@@ -419,9 +419,10 @@ Leave `WARDITE_MIR_JIT` and `WARDITE_TRACE` unset in the parent shell.
 ```sh
 ./script/profile-wasi-jit --trace >native.jsonl
 ./script/profile-wasi-jit --rounds 4 --repeat 5 >samples.jsonl
+./script/summarize-wasi-jit native.jsonl samples.jsonl >summary.tsv
 ```
 
-Pass `--unspin /path/to/unspin` to both commands to use that checkout's
+Pass `--unspin /path/to/unspin` to both profiling commands to use that checkout's
 `build/bin/unspin-vm` for the kernel and the workers. This comparison uses
 `Session#exec` over kwtty. It does not time the unspin CLI or resident agent.
 

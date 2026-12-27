@@ -1,0 +1,66 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "json"
+
+# Usage: script/summarize-wasi-jit native.jsonl samples.jsonl >summary.tsv
+def median(values)
+  sorted = values.sort
+  (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0
+end
+
+# Each VM contributes one median, even when we collect many repeats.
+def per_vm(rows, &metric)
+  rows.group_by { |r| r.fetch(:round) }.values.map do |trials|
+    median(trials.map(&metric))
+  end
+end
+
+def summarize(rows, ids)
+  traces, measured = rows.partition { |r| r.key?(:native_exits) }
+  profiles, wall = measured.partition { |r| r.fetch(:profiled) }
+  abort "unexpected profiling data" unless profiles.all? { |r| r[:profile] } && wall.none? { |r| r[:profile] }
+  abort "expected one untimed trace per cell" unless traces.size == 1 && !traces.first.key?(:elapsed_ns)
+  [profiles, wall].each do |arm|
+    actual = arm.map { |r| r.values_at(:round, :trial) }.sort
+    abort "missing or duplicate trial" unless actual == ids
+  end
+  trace = traces.first
+  abort "inconsistent code size" unless rows.all? { |r| r.fetch(:jit_code_bytes) == trace.fetch(:jit_code_bytes) }
+  elapsed = per_vm(wall) { |r| r.fetch(:elapsed_ns) / 1e6 }
+  phase = profiles.map { |r| r.fetch(:profile).merge(round: r.fetch(:round)) }
+  execute = per_vm(phase) { |p| p.fetch(:phases_ns).fetch(:execute) / 1e6 }
+  wait = per_vm(phase) { |p| p.fetch(:requests).values.sum { |s| s.fetch(:wait_ns) } / 1e6 }
+  peak = if phase.all? { |p| p.dig(:memory, :after_execute, :peak_footprint_bytes) }
+    median(per_vm(phase) { |p| p.dig(:memory, :after_execute, :peak_footprint_bytes) / 1048576.0 })
+  end
+  [elapsed.size, wall.size, median(elapsed), elapsed.min, elapsed.max, median(execute), median(wait),
+   peak || "-", trace.fetch(:jit_code_bytes), trace.fetch(:native_exits).values.sum]
+end
+
+rows = ARGF.each_line.map { |line| JSON.parse(line, symbolize_names: true) }
+timed = rows.reject { |row| row.key?(:native_exits) }
+abort "no timed samples" if timed.empty?
+rounds = (1..timed.map { |r| r.fetch(:round) }.max).to_a
+repeats = (1..timed.map { |r| r.fetch(:trial) }.max).to_a
+abort "no repeated trials" if repeats.empty?
+settings = %w[transfer both].product([false, true])
+puts %w[workload window mir_cache jit rounds n_per_arm wall_ms min_wall_ms max_wall_ms
+        execute_ms guest_wait_ms peak_MiB jit_bytes native_exits].join("\t")
+rows.group_by { |r| r.fetch(:workload) }.sort.each do |name, workload|
+  abort "different modules for #{name}" unless workload.map { |r| r.fetch(:bytes) }.uniq.size == 1
+  windows = workload.group_by { |r| r.fetch(:trial).zero? ? "first" : "repeat" }
+  abort "missing repeats for #{name}" unless windows.key?("repeat")
+  windows.sort.each do |window, group|
+    cells = group.group_by { |r| [r.fetch(:cache), r.fetch(:jit)] }
+    abort "incomplete matrix for #{name}" unless cells.size == 4 && (settings - cells.keys).empty?
+    ids = rounds.product(window == "first" ? [0] : repeats)
+    settings.each do |cache, jit|
+      cell = cells.fetch([cache, jit])
+      expected = cache == "both" && window == "repeat"
+      abort "unexpected MIR cache state" unless cell.all? { |r| r.fetch(:mir_hit) == expected }
+      fields = [name, window, cache == "both", jit, *summarize(cell, ids)]
+      puts fields.map { |v| v.is_a?(Float) ? v.round(3) : v }.join("\t")
+    end
+  end
+end
