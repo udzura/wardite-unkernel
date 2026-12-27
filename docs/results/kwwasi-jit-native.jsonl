@@ -1,0 +1,60 @@
+{"round":1,"cache":"transfer","profiled":false,"workload":"scan-1m","trial":0,"bytes":22719,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"cpu","trial":0,"bytes":22383,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"json","trial":0,"bytes":21401,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"rle","trial":0,"bytes":21062,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"proc","trial":0,"bytes":49942,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"empty","trial":0,"bytes":223,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"cpu","trial":1,"bytes":22383,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"json","trial":1,"bytes":21401,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"rle","trial":1,"bytes":21062,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"proc","trial":1,"bytes":49942,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"empty","trial":1,"bytes":223,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"scan-4k","trial":1,"bytes":22719,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"scan-64k","trial":1,"bytes":22719,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"scan-runtime","trial":1,"bytes":22719,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"scan-1m","trial":1,"bytes":22719,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"scan-1m","trial":0,"bytes":22719,"jit":true,"jit_code_bytes":368,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 52: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"cpu","trial":0,"bytes":22383,"jit":true,"jit_code_bytes":80,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 25: backedge 26, native exit 27 (store8)":1}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"json","trial":0,"bytes":21401,"jit":true,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"rle","trial":0,"bytes":21062,"jit":true,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"proc","trial":0,"bytes":49942,"jit":true,"jit_code_bytes":536,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 32: backedge 6, native exit 7 (load8_u)":14,"MIR JIT byte loop function 97: backedge 5, native exit 6 (load8_u)":3,"MIR JIT byte loop function 31: backedge 8, native exit 9 (load8_u)":1,"MIR JIT byte loop function 31: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"empty","trial":0,"bytes":223,"jit":true,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"cpu","trial":1,"bytes":22383,"jit":true,"jit_code_bytes":80,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 25: backedge 26, native exit 27 (store8)":1}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"json","trial":1,"bytes":21401,"jit":true,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"rle","trial":1,"bytes":21062,"jit":true,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"proc","trial":1,"bytes":49942,"jit":true,"jit_code_bytes":536,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 32: backedge 6, native exit 7 (load8_u)":14,"MIR JIT byte loop function 97: backedge 5, native exit 6 (load8_u)":3,"MIR JIT byte loop function 31: backedge 8, native exit 9 (load8_u)":1,"MIR JIT byte loop function 31: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"empty","trial":1,"bytes":223,"jit":true,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"scan-4k","trial":1,"bytes":22719,"jit":true,"jit_code_bytes":368,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 50: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"scan-64k","trial":1,"bytes":22719,"jit":true,"jit_code_bytes":368,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 51: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"scan-runtime","trial":1,"bytes":22719,"jit":true,"jit_code_bytes":176,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 25: backedge 26, native exit 27 (store8)":1}}
+{"round":1,"cache":"transfer","profiled":false,"workload":"scan-1m","trial":1,"bytes":22719,"jit":true,"jit_code_bytes":368,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 52: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"both","profiled":false,"workload":"scan-1m","trial":0,"bytes":22719,"jit":true,"jit_code_bytes":368,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 52: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"both","profiled":false,"workload":"cpu","trial":0,"bytes":22383,"jit":true,"jit_code_bytes":80,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 25: backedge 26, native exit 27 (store8)":1}}
+{"round":1,"cache":"both","profiled":false,"workload":"json","trial":0,"bytes":21401,"jit":true,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"rle","trial":0,"bytes":21062,"jit":true,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"proc","trial":0,"bytes":49942,"jit":true,"jit_code_bytes":536,"mir_hit":false,"native_exits":{"MIR JIT byte loop function 32: backedge 6, native exit 7 (load8_u)":14,"MIR JIT byte loop function 97: backedge 5, native exit 6 (load8_u)":3,"MIR JIT byte loop function 31: backedge 8, native exit 9 (load8_u)":1,"MIR JIT byte loop function 31: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"both","profiled":false,"workload":"empty","trial":0,"bytes":223,"jit":true,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"cpu","trial":1,"bytes":22383,"jit":true,"jit_code_bytes":80,"mir_hit":true,"native_exits":{"MIR JIT byte loop function 25: backedge 26, native exit 27 (store8)":1}}
+{"round":1,"cache":"both","profiled":false,"workload":"json","trial":1,"bytes":21401,"jit":true,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"rle","trial":1,"bytes":21062,"jit":true,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"proc","trial":1,"bytes":49942,"jit":true,"jit_code_bytes":536,"mir_hit":true,"native_exits":{"MIR JIT byte loop function 32: backedge 6, native exit 7 (load8_u)":14,"MIR JIT byte loop function 97: backedge 5, native exit 6 (load8_u)":3,"MIR JIT byte loop function 31: backedge 8, native exit 9 (load8_u)":1,"MIR JIT byte loop function 31: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"both","profiled":false,"workload":"empty","trial":1,"bytes":223,"jit":true,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"scan-4k","trial":1,"bytes":22719,"jit":true,"jit_code_bytes":368,"mir_hit":true,"native_exits":{"MIR JIT byte loop function 50: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"both","profiled":false,"workload":"scan-64k","trial":1,"bytes":22719,"jit":true,"jit_code_bytes":368,"mir_hit":true,"native_exits":{"MIR JIT byte loop function 51: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"both","profiled":false,"workload":"scan-runtime","trial":1,"bytes":22719,"jit":true,"jit_code_bytes":176,"mir_hit":true,"native_exits":{"MIR JIT byte loop function 25: backedge 26, native exit 27 (store8)":1}}
+{"round":1,"cache":"both","profiled":false,"workload":"scan-1m","trial":1,"bytes":22719,"jit":true,"jit_code_bytes":368,"mir_hit":true,"native_exits":{"MIR JIT byte loop function 52: backedge 15, native exit 16 (load8_u)":1}}
+{"round":1,"cache":"both","profiled":false,"workload":"scan-1m","trial":0,"bytes":22719,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"cpu","trial":0,"bytes":22383,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"json","trial":0,"bytes":21401,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"rle","trial":0,"bytes":21062,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"proc","trial":0,"bytes":49942,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"empty","trial":0,"bytes":223,"jit":false,"jit_code_bytes":0,"mir_hit":false,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"cpu","trial":1,"bytes":22383,"jit":false,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"json","trial":1,"bytes":21401,"jit":false,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"rle","trial":1,"bytes":21062,"jit":false,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"proc","trial":1,"bytes":49942,"jit":false,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"empty","trial":1,"bytes":223,"jit":false,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"scan-4k","trial":1,"bytes":22719,"jit":false,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"scan-64k","trial":1,"bytes":22719,"jit":false,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"scan-runtime","trial":1,"bytes":22719,"jit":false,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
+{"round":1,"cache":"both","profiled":false,"workload":"scan-1m","trial":1,"bytes":22719,"jit":false,"jit_code_bytes":0,"mir_hit":true,"native_exits":{}}
