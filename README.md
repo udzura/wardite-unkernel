@@ -343,6 +343,15 @@ See the [guest command timings and reproduction steps](docs/kwwasi-performance.m
 
 ### Profile a WASI command
 
+See the [phase measurements and worker memory comparison](docs/kwwasi-phase2.md)
+for first and repeated commands with each cache mode. To run the comparison
+locally after rebuilding the host, install Zig and run
+
+```sh
+./script/profile-wasi --rounds 5 --repeat 5 >samples.jsonl
+./script/summarize-wasi-profile samples.jsonl >summary.tsv
+```
+
 Set `wasi: true, wasi_profile: true` in the Ruby API and rebuild the worker.
 Profiling defaults to off. The controller and worker exchange four small
 synchronous messages on private pipes. No extra data crosses the guest

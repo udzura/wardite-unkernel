@@ -1,0 +1,75 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "json"
+
+# Each VM gets one vote. First take medians within a VM, then across VMs.
+# Keep the uninstrumented latencies and paired deltas separate.
+def median(values)
+  return if values.empty? || values.any?(&:nil?)
+
+  sorted = values.sort
+  (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0
+end
+
+def metrics(row)
+  data = {on_ms: row.fetch(:elapsed_ns) / 1e6}
+  profile = row[:profile]
+  return data unless profile
+
+  phases = profile.fetch(:phases_ns)
+  calls = profile.fetch(:requests).values
+  wait = calls.sum { |op| op.fetch(:wait_ns) }
+  data[:pre_ms] = row.fetch(:pre_connect_ns) / 1e6
+  phases.each { |name, ns| data[:"#{name}_ms"] = ns / 1e6 }
+  data[:post_ms] = row.fetch(:post_exit_ns) / 1e6
+  data[:spawn_startup_ms] = (phases.fetch(:spawn) + phases.fetch(:startup)) / 1e6
+  data[:calls] = calls.sum { |op| op.fetch(:count) }
+  data[:request_bytes] = calls.sum { |op| op.fetch(:request_bytes) }
+  data[:reply_bytes] = calls.sum { |op| op.fetch(:reply_bytes) }
+  data[:wait_ms] = wait / 1e6
+  data[:wait_pct_of_execute] = 100.0 * wait / phases.fetch(:execute) if phases[:execute].positive?
+  profile.fetch(:memory).each do |point, sample|
+    sample&.each { |key, bytes| data[:"#{point}_#{key.to_s.delete_suffix('_bytes')}_MiB"] = bytes / 1048576.0 }
+  end
+  data
+end
+
+def summarize(rows)
+  trials = rows.group_by { |r| r.fetch(:round) }
+  pairs = trials.map do |round, group|
+    on, off = group.partition { |r| r.fetch(:profiled) }
+    ids = off.map { |r| r.fetch(:trial) }.sort
+    if ids.empty? || ids != ids.uniq || ids != on.map { |r| r.fetch(:trial) }.sort
+      abort "missing or duplicate paired trials in round #{round}"
+    end
+    control = median(off.map { |r| r.fetch(:elapsed_ns) }) / 1e6
+    details = on.map { |r| metrics(r) }
+    data = details.flat_map(&:keys).uniq.to_h { |key| [key, median(details.map { |d| d[key] })] }
+    {off_ms: control, paired_delta_ms: data[:on_ms] - control}.merge(data)
+  end
+  sizes = trials.values.map(&:size)
+  abort "inconsistent trial counts" unless sizes.uniq.size == 1
+  result = {pairs: pairs.size, n_per_setting: rows.size / 2}
+  pairs.flat_map(&:keys).uniq.each do |key|
+    values = pairs.map { |d| d[key] }
+    result[key] = median(values)
+    next unless %i[off_ms paired_delta_ms].include?(key)
+    result[:"min_#{key}"], result[:"max_#{key}"] = values.minmax
+  end
+  result
+end
+
+rows = ARGF.each_line.map { |line| JSON.parse(line, symbolize_names: true) }
+abort "no samples" if rows.empty?
+groups = rows.group_by { |r| [r.fetch(:cache), r.fetch(:workload), r.fetch(:trial).zero? ? "first" : "repeat"] }
+table = groups.sort.map do |(mode, name, window), group|
+  {cache: mode, workload: name, window: window, bytes: group.first.fetch(:bytes)}.merge(summarize(group))
+end
+abort "inconsistent round counts" unless table.all? { |s| s[:pairs] == table.first[:pairs] }
+keys = table.flat_map(&:keys).uniq
+puts keys.join("\t")
+table.each do |row|
+  fields = row.values_at(*keys).map { |v| v.is_a?(Float) ? v.round(3) : v }
+  puts fields.map { |v| v.nil? ? "-" : v }.join("\t")
+end
