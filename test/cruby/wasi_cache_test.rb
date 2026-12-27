@@ -83,6 +83,27 @@ class WasiCacheTest < Minitest::Test
     assert File.exist?(staging)
   end
 
+  def test_mir_only_counts_uploads_without_retaining_guest_modules
+    cache = WasiCache.new(transfer: false)
+    cache.remember(key(7), key(7), "12345678")
+    assert_nil cache.fetch(key(7))
+    assert_equal 1, cache.stats[:uploads]
+    assert_equal 0, cache.memory_stats[:wasm_bytes]
+    assert File.directory?(cache.directory)
+  ensure
+    cache&.close
+  end
+
+  def test_transfer_only_never_opens_a_mir_directory
+    cache = WasiCache.new(mir: false)
+    cache.remember(key(7), key(7), "12345678")
+    assert_equal "12345678", cache.fetch(key(7))
+    assert_nil cache.directory
+    assert_equal 0, cache.memory_stats[:mir_files]
+  ensure
+    cache&.close
+  end
+
   def test_lru
     8.times { |i| @cache.remember(key(i), key(i), i.to_s) }
     assert_equal "0", @cache.fetch(key(0))

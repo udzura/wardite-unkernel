@@ -62,6 +62,9 @@ module Wardite
         @show_display = display
         @console = console || !console_io.nil?
         @console_io = console_io
+        unless [true, false, nil, :transfer, :mir].include?(wasi_cache)
+          raise ArgumentError, "expected wasi_cache: true, false, :transfer or :mir"
+        end
         raise ArgumentError, "wasi_cache requires wasi: true" if wasi_cache && !wasi
         @wasi_cache = wasi_cache
         if wasi

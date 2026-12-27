@@ -68,7 +68,7 @@ module Wardite
       def initialize(vsock, command, cache: false)
         if cache
           require_relative "wasi_cache"
-          @cache = WasiCache.new
+          @cache = WasiCache.new(transfer: cache != :mir, mir: cache != :transfer)
         end
         @threads = []
         @worker_lock = Mutex.new
@@ -105,7 +105,7 @@ module Wardite
       def connect(writer)
         @threads.reject! { |thread| !thread.alive? }
         return Busy.new if @threads.size >= MAX_WORKERS
-        worker = Worker.new(@command, @cache)
+        worker = Worker.new(@command, @cache&.directory ? @cache : nil)
         link = KwWasi.new(writer, cache: @cache) { worker.cancel }
         @threads << Thread.new do
           link.serve do |start, wasm, received|
