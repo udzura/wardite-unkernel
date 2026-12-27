@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "wasi_worker_memory"
+
 module Wardite
   module Unkernel
     # Owned by one vsock connection. Use the controller's clock throughout,
@@ -12,6 +14,8 @@ module Wardite
       ].freeze
       CHECKPOINTS = {"PB" => :startup, "PD" => :decode, "PR" => :instantiate, "PX" => :execute}.freeze
 
+      BOUNDARIES = %i[before_load after_decode before_execute after_execute].freeze
+
       def self.now
         Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)
       end
@@ -20,12 +24,13 @@ module Wardite
         @connected = @last = WasiProfile.now
         @phases = {}
         @requests = {}
+        @memory = {}
         @mir_hit = false
         @next = 0
       end
 
       def mark(name, time = WasiProfile.now)
-        @phases[name] = time - @last
+        @phases[name] = @phases.fetch(name, 0) + (time - @last)
         @last = time
       end
 
@@ -36,12 +41,14 @@ module Wardite
         @transfer_hit = hit
       end
 
-      def checkpoint(tag)
+      def checkpoint(tag, pid)
         phase = CHECKPOINTS[tag]
         unless phase && phase == CHECKPOINTS.values[@next]
           raise KwWasi::ProtocolError, "unexpected worker checkpoint"
         end
         mark(phase)
+        @memory[BOUNDARIES.fetch(@next)] = WasiWorkerMemory.sample(pid)&.freeze
+        mark(:sampling)
         @next += 1
       end
 
@@ -74,7 +81,7 @@ module Wardite
         {connected_ns: @connected, finished_ns: @last, status: status,
          complete: @phases.key?(:exit), wasm_bytes: @wasm_bytes,
          transfer_hit: @transfer_hit, mir_hit: @mir_hit,
-         phases_ns: @phases.freeze, requests: @requests.freeze}.freeze
+         phases_ns: @phases.freeze, requests: @requests.freeze, memory: @memory.freeze}.freeze
       end
     end
   end

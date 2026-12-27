@@ -18,17 +18,19 @@ class WasiProfileTest < Minitest::Test
 
   def test_measurements_are_per_invocation_and_exclude_payloads
     trace = profile
-    %w[PB PD PR].each { |tag| trace.checkpoint(tag) }
+    %w[PB PD PR].each { |tag| trace.checkpoint(tag, Process.pid) }
     link = Object.new
     link.define_singleton_method(:exchange) { |_op, payload| [payload.empty? ? 2 : 0].pack("V") }
     assert_equal [0].pack("V"), trace.exchange(link, 25, "private")
     trace.exchange(link, 25, "")
     trace.exchange(link, 16, "request")
     trace.mir_hit!
-    trace.checkpoint("PX")
+    trace.checkpoint("PX", Process.pid)
     trace.worker_exit
     sample = trace.finish(7)
     assert sample[:complete]
+    assert_equal %i[before_load after_decode before_execute after_execute], sample[:memory].keys
+    assert_raises(FrozenError) { sample[:memory].clear }
     assert_equal 7, sample[:status]
     assert sample[:transfer_hit]
     assert sample[:mir_hit]
@@ -58,10 +60,33 @@ class WasiProfileTest < Minitest::Test
 
   def test_checkpoint_order
     trace = profile
-    assert_raises(KwWasi::ProtocolError) { trace.checkpoint("??") }
-    assert_raises(KwWasi::ProtocolError) { trace.checkpoint("PR") }
-    trace.checkpoint("PB")
-    assert_raises(KwWasi::ProtocolError) { trace.checkpoint("PB") }
+    assert_raises(KwWasi::ProtocolError) { trace.checkpoint("??", Process.pid) }
+    assert_raises(KwWasi::ProtocolError) { trace.checkpoint("PR", Process.pid) }
+    trace.checkpoint("PB", Process.pid)
+    assert_raises(KwWasi::ProtocolError) { trace.checkpoint("PB", Process.pid) }
+  end
+
+  def test_linux_memory_is_in_bytes
+    sample = WasiWorkerMemory.linux("Name: x\nVmHWM:\t  1500 kB\nVmRSS:\t 1024 kB\n")
+    assert_equal({rss_bytes: 1048576, peak_rss_bytes: 1536000}, sample)
+    assert_nil WasiWorkerMemory.linux("VmRSS: 2 kB\n")
+  end
+
+  def test_sample_current_process
+    sample = WasiWorkerMemory.sample(Process.pid)
+    skip "process memory unavailable" unless sample
+
+    assert_operator sample.fetch(:rss_bytes), :>, 0
+    if RUBY_PLATFORM.include?("darwin")
+      assert_operator sample.fetch(:footprint_bytes), :>, 0
+      assert_operator sample.fetch(:peak_footprint_bytes), :>=, sample.fetch(:footprint_bytes)
+    else
+      assert_operator sample.fetch(:peak_rss_bytes), :>=, sample.fetch(:rss_bytes)
+    end
+  end
+
+  def test_sampling_a_missing_process_is_optional
+    assert_nil WasiWorkerMemory.sample(2_147_483_647)
   end
 
   def test_requires_the_service
