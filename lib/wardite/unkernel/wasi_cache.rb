@@ -11,8 +11,9 @@ module Wardite
     class WasiCache
       attr_reader :directory
 
-      def initialize
-        @directory = Dir.mktmpdir("wardite-wasi-")
+      def initialize(transfer: true, mir: true)
+        @transfer = transfer
+        @directory = Dir.mktmpdir("wardite-wasi-") if mir
         @lock = Mutex.new
         @modules = {}
         @identities = {}
@@ -30,7 +31,8 @@ module Wardite
       def memory_stats
         @lock.synchronize do
           files = bytes = 0
-          Dir.glob("*.mir2", base: @directory) do |name|
+          names = @directory ? Dir.glob("*.mir2", base: @directory) : []
+          names.each do |name|
             stat = File.lstat(File.join(@directory, name))
             next unless stat.file?
             files += 1
@@ -55,7 +57,7 @@ module Wardite
       def remember(identity, final, bytes)
         # The flags word is nonzero for a recently changed file. Do not
         # associate its inode with these bytes until a settled upload.
-        settled = identity == final && identity.unpack1("@40Q<").zero?
+        settled = @transfer && identity == final && identity.unpack1("@40Q<").zero?
         digest = Digest::SHA256.digest(bytes) if settled
         @lock.synchronize do
           @uploads += 1
@@ -97,7 +99,7 @@ module Wardite
           @identities.clear
           @bytes = 0
         end
-        FileUtils.remove_entry(@directory)
+        FileUtils.remove_entry(@directory) if @directory
       end
     end
   end

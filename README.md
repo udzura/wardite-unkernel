@@ -314,6 +314,13 @@ the regression tests and the signed offset conversion.
 transfer hit and MIR hit counts and retained module bytes. Run
 `./script/test-wasi --cache` to check reuse and invalidation.
 
+For controlled comparisons, the Ruby API also accepts `wasi_cache: :transfer`
+(reuse settled modules, no MIR files) or `wasi_cache: :mir` (upload every
+time, cache MIR by content). The ordinary `true` and `false` settings
+still switch both layers together. Each invocation uses a new worker.
+Run `script/test-wasi --transfer-only` and `script/test-wasi --mir-only`
+to exercise both policies.
+
 Enable this only when you trust **all processes in the guest**. The guest
 supplies file identities. A process able to speak the protocol could claim
 another file's identity. Each VM starts with an empty cache. An unchanged

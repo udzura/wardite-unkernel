@@ -27,7 +27,15 @@ Dir.mktmpdir do |dir|
   # A custom section extends the upload beyond one 256 KiB DATA frame.
   bytes = compile(dir, "guest") + "\x00\x80\x80\x10".b + "\0" * (256 << 10)
   seek = compile(dir, "seek")
-  cached = !!ARGV.delete("--cache")
+  cached = if ARGV.delete("--transfer-only")
+    :transfer
+  elsif ARGV.delete("--mir-only")
+    :mir
+  else
+    !!ARGV.delete("--cache")
+  end
+  transfer = cached == true || cached == :transfer
+  mir = cached == true || cached == :mir
   Wardite::Unkernel.boot(wasi: true, wasi_cache: cached, runtime: ARGV.first || "spinel") do |guest|
     service = guest.memory_stats.fetch(:kwwasi)
     raise service.inspect unless service[:workers] == {active: 0, at_load: [], last_exit: nil}
@@ -40,19 +48,21 @@ Dir.mktmpdir do |dir|
     check(guest)
     cold = guest.memory_stats.dig(:kwwasi, :workers, :last_exit)
     raise cold.inspect unless cold[:mir_bytecode_bytes] > 0 && !cold[:mir_cache_hit]
-    raise cold.inspect unless cold[:mir_cache_entry_bytes].positive? == cached
+    raise cold.inspect unless cold[:mir_cache_entry_bytes].positive? == mir
     if cached
       check(guest)
       stats = guest.wasi_cache_stats
-      raise stats.inspect unless stats[:uploads] == 1 && stats[:transfer_hits] == 1 && stats[:mir_hits] == 1
+      raise stats.inspect unless stats[:uploads] == (transfer ? 1 : 2) &&
+        stats[:transfer_hits] == (transfer ? 1 : 0) && stats[:mir_hits] == (mir ? 1 : 0)
       puts "Warm cache: #{stats.inspect}"
       service = guest.memory_stats.fetch(:kwwasi)
       memory = service.fetch(:cache)
-      raise memory.inspect unless memory[:wasm_modules] == 1 && memory[:wasm_bytes] == bytes.bytesize
-      raise memory.inspect unless memory[:mir_files] == 1 && memory[:mir_file_bytes] > 0
+      raise memory.inspect unless memory[:wasm_modules] == (transfer ? 1 : 0) &&
+        memory[:wasm_bytes] == (transfer ? bytes.bytesize : 0)
+      raise memory.inspect unless memory[:mir_files] == (mir ? 1 : 0) && memory[:mir_file_bytes].positive? == mir
       warm = service.dig(:workers, :last_exit)
-      raise warm.inspect unless warm[:mir_cache_hit] && warm[:mir_cache_entry_bytes] == memory[:mir_file_bytes]
-      raise warm.inspect unless warm[:mir_cache_buffer_bytes] > 0
+      raise warm.inspect unless warm[:mir_cache_hit] == mir && warm[:mir_cache_entry_bytes] == memory[:mir_file_bytes]
+      raise warm.inspect unless warm[:mir_cache_buffer_bytes].positive? == mir
       puts "Cache sizes: #{memory.inspect}"
       puts "Warm worker at exit: #{warm.inspect}"
     end
@@ -60,7 +70,7 @@ Dir.mktmpdir do |dir|
       result = guest.exec("/tmp/seek.wasm", timeout: 30)
       raise "seek regression: #{result.inspect}" unless result.success?
       hit = guest.memory_stats.dig(:kwwasi, :workers, :last_exit, :mir_cache_hit)
-      raise "unexpected seek cache hit: #{hit.inspect}" unless hit == (i == 1)
+      raise "unexpected seek cache hit: #{hit.inspect}" unless hit == (mir && i == 1)
     end
     install(guest, "/tmp/bad.wasm", "\0asm\1\0\0\0".b)
     bad = guest.exec("/tmp/bad.wasm", timeout: 15)
@@ -75,7 +85,7 @@ Dir.mktmpdir do |dir|
     workers = guest.memory_stats.dig(:kwwasi, :workers)
     raise workers.inspect unless workers[:active] == 1 && workers[:at_load].size == 1
     loaded = workers[:at_load].first
-    raise loaded.inspect unless loaded[:linear_memory_bytes] > 0 && loaded[:mir_cache_hit] == cached
+    raise loaded.inspect unless loaded[:linear_memory_bytes] > 0 && loaded[:mir_cache_hit] == mir
     loaded.clear
     raise "mutable worker sample" if guest.memory_stats.dig(:kwwasi, :workers, :at_load, 0).empty?
     check(guest)
