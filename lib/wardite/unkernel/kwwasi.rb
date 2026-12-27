@@ -16,6 +16,8 @@ module Wardite
       MAX_FRAME = 2 << 20
       class ProtocolError < IOError; end
 
+      attr_reader :transfer_hit
+
       def initialize(writer, cache: nil, &on_close)
         @cache = cache
         @on_close = on_close
@@ -51,6 +53,7 @@ module Wardite
         size = validate_start(start)
         identity = start.byteslice(16, 48)
         wasm = @cache&.fetch(identity)
+        @transfer_hit = !wasm.nil?
         send_frame(MODULE, [wasm ? 0 : 1].pack("V") + SecureRandom.random_bytes(16))
         unless wasm
           wasm, final = receive_module(size)

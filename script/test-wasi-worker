@@ -3,6 +3,7 @@
 
 require "open3"
 require_relative "../lib/wardite/unkernel/wasi_server"
+require_relative "../lib/wardite/unkernel/wasi_profile"
 
 # Run after ./build.sh or pass a worker command (including --wasi-worker).
 command = ARGV.empty? ? ["./build/wardite-unkernel", "--wasi-worker"] : ARGV
@@ -38,13 +39,25 @@ link.define_singleton_method(:exchange) do |op, bytes|
   requests << [op, bytes]
   [0].pack("V") + (op == 16 ? "test" : [12].pack("V"))
 end
-def run(worker, command, link, start, program, expected)
+def run(worker, command, link, start, program, expected, profile: false)
   samples = []
+  trace = Wardite::Unkernel::WasiProfile.new if profile
   now = Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)
-  code, message = worker.new(command).run(link, start, program, now) do |phase, sample|
+  trace&.module_ready(now, program.bytesize, false)
+  code, message = worker.new(command, profile: trace).run(link, start, program, now) do |phase, sample|
     samples << [phase, sample]
   end
   raise "expected #{expected}, got #{code}: #{message}" unless code == expected
+  if trace
+    result = trace.finish(code)
+    raise result.inspect unless result[:complete] == (code != 126)
+    raise result.inspect unless result[:phases_ns].values.sum == result[:finished_ns] - result[:connected_ns]
+    if expected == 7
+      raise result.inspect unless result[:requests].keys == [:read, :write]
+      raise result.inspect unless result[:requests][:read][:reply_bytes] == 8
+      raise result.inspect unless result[:phases_ns][:execute] >= result[:requests].values.sum { |r| r[:wait_ns] }
+    end
+  end
   phases = expected == 126 ? [] : %w[L E]
   raise samples.inspect unless samples.map(&:first) == phases
   return if samples.empty?
@@ -54,6 +67,8 @@ def run(worker, command, link, start, program, expected)
 end
 run(worker, command, link, start, program, 7)
 raise requests.inspect unless requests == [[16, [0, 4].pack("V2")], [18, [1].pack("V") + "arg\0X=1\0test"]]
+
+run(worker, command, link, start, program, 7, profile: true)
 
 # Exercise the actual boxed import, including deltas too large for a real test file.
 seek = Object.new
@@ -79,7 +94,9 @@ deltas.each do |delta|
 end
 raise offsets.inspect unless offsets == deltas
 
-run(worker, command, link, start, wasm('(module (func (export "_start")))'), 0)
-run(worker, command, link, start, wasm('(module (func (export "_start") unreachable))'), 134)
-run(worker, command, link, start, wasm('(module (import "env" "bad" (func)) (func (export "_start")))'), 126)
+[false, true].each do |profile|
+  run(worker, command, link, start, wasm('(module (func (export "_start")))'), 0, profile: profile)
+  run(worker, command, link, start, wasm('(module (func (export "_start") unreachable))'), 134, profile: profile)
+  run(worker, command, link, start, wasm('(module (import "env" "bad" (func)) (func (export "_start")))'), 126, profile: profile)
+end
 puts "WASI worker OK"

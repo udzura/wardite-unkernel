@@ -341,6 +341,55 @@ disk. Sampling reads file metadata only. A worker can publish a new file
 while the controller samples, so the report is a best-effort view.
 See the [guest command timings and reproduction steps](docs/kwwasi-performance.md).
 
+### Profile a WASI command
+
+Set `wasi: true, wasi_profile: true` in the Ruby API and rebuild the worker.
+Profiling defaults to off. The controller and worker exchange four small
+synchronous messages on private pipes. No extra data crosses the guest
+protocol. Compare with a separate run without profiling when measuring
+latency. The loader hook adds a small amount of work to collect import metadata.
+
+```ruby
+# In a profiling session, after installing a trusted hello.wasm
+result = vm.exec("/tmp/hello.wasm")
+sample = vm.wasi_last_profile
+if sample && sample[:complete]
+  p sample[:phases_ns].transform_values { |ns| ns / 1e6 }
+  p sample[:requests]
+end
+```
+
+Only the most recent worker to return a status is retained. The sample is
+immutable and includes the status, module size, transfer and MIR hit flags,
+and controller monotonic timestamps in nanoseconds. Before the first result
+or with profiling disabled the API returns `nil`. A rejected request or
+cancelled connection can leave the previous sample in place. Use serial
+commands and check `connected_ns` against your start time to correlate them.
+Older workers and early failures can return incomplete profiles with
+`unattributed` time. Do not treat missing phases as zero.
+
+| Phase in `phases_ns` | Controller observation |
+| --- | --- |
+| `start` | Incoming vsock request to receipt of the START frame |
+| `module` | START validation, cache lookup and any upload and retention |
+| `validate` | Resource checks and worker pipe setup |
+| `spawn` | The Process.spawn call |
+| `startup` | Worker startup, input transfer and WASI bindings |
+| `decode` | BinaryLoader entry through the host hook after section parsing |
+| `instantiate` | Linking and instantiation including MIR work and the load sample |
+| `execute` | Entry to return, proc_exit or trap, including guest requests |
+| `exit` | Final runtime statistics and the worker EXIT frame |
+| `cleanup` | Closing pipes, reaping the worker and trimming cached files |
+
+The phases sum to `finished_ns - connected_ns`. The controller measures
+wall time including scheduling and pipe delays. The VM may defer code
+preparation to execution. The hook does not isolate pure MIR decoding.
+Per-operation `requests` aggregates include count, nonzero replies,
+request and reply payload bytes (including errno, excluding frame headers)
+and round-trip `wait_ns` for the guest exchange. These waits are **inside**
+execution for the bundled worker. Local WASI calls never reach the guest.
+No paths, arguments, environment or payload contents are retained.
+
 ### Inspect WASI worker memory
 
 Each WASI command runs in a short-lived process. A single poll can miss

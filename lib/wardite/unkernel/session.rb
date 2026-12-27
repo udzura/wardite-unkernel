@@ -19,7 +19,7 @@ module Wardite
                      share_target: "/mnt/host", forwards: {}, kwnet_path: nil,
                      display: false, pointer: :auto, host_cursor: false,
                      kwemu_jit: false, xkb_cache: false, commands: false, idle_gc: false,
-                     wasi: false, wasi_cache: false, wasi_command: nil,
+                     wasi: false, wasi_cache: false, wasi_profile: false, wasi_command: nil,
                      restore: nil, timeout: 600, log: File::NULL, host_command: nil, console_io: nil)
         raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
@@ -67,6 +67,8 @@ module Wardite
         end
         raise ArgumentError, "wasi_cache requires wasi: true" if wasi_cache && !wasi
         @wasi_cache = wasi_cache
+        raise ArgumentError, "wasi_profile requires wasi: true" if wasi_profile && !wasi
+        @wasi_profile = wasi_profile
         if wasi
           require_relative "wasi_server"
           if wasi_command
@@ -194,6 +196,11 @@ module Wardite
         devices
       end
       private :snapshot_devices, :capture_once
+
+      # The last finished worker, independent of the VM's memory stats.
+      def wasi_last_profile
+        @wasi_server&.last_profile
+      end
 
       def wasi_cache_stats
         @wasi_server&.cache&.stats
@@ -427,7 +434,9 @@ module Wardite
           Kwnet.transmit(body) { |frame| @network.write(frame) }
         when "S"
           @vsock = Vsock.new(*body.unpack("V2")) { |packet| deliver("V", packet) }
-          @wasi_server = WasiServer.new(@vsock, @wasi_command, cache: @wasi_cache) if @wasi_command
+          if @wasi_command
+            @wasi_server = WasiServer.new(@vsock, @wasi_command, cache: @wasi_cache, profile: @wasi_profile)
+          end
           @vsock.restore_commands(@restore.services.fetch("commands", [])) if @restore
           if @root
             @vsock.listen(NineP::PORT) { NineP.new(@root) }

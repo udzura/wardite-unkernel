@@ -65,7 +65,9 @@ module Wardite
 
       attr_reader :cache
 
-      def initialize(vsock, command, cache: false)
+      def initialize(vsock, command, cache: false, profile: false)
+        @profile = profile
+        require_relative "wasi_profile" if profile
         if cache
           require_relative "wasi_cache"
           @cache = WasiCache.new(transfer: cache != :mir, mir: cache != :transfer)
@@ -75,6 +77,10 @@ module Wardite
         @workers = {}
         @command = command
         vsock.listen_async(KwWasi::PORT) { |writer| connect(writer) }
+      end
+
+      def last_profile
+        @worker_lock.synchronize { @last_profile }
       end
 
       def memory_stats
@@ -105,12 +111,19 @@ module Wardite
       def connect(writer)
         @threads.reject! { |thread| !thread.alive? }
         return Busy.new if @threads.size >= MAX_WORKERS
-        worker = Worker.new(@command, @cache&.directory ? @cache : nil)
+        profile = WasiProfile.new if @profile
+        worker = Worker.new(@command, @cache&.directory ? @cache : nil, profile: profile)
         link = KwWasi.new(writer, cache: @cache) { worker.cancel }
         @threads << Thread.new do
           link.serve do |start, wasm, received|
+            profile&.module_ready(received, wasm.bytesize, link.transfer_hit)
             WasiLimits.check(wasm)
-            run_worker(worker, link, start, wasm, received)
+            result = run_worker(worker, link, start, wasm, received)
+            if profile
+              sample = profile.finish(result.first)
+              @worker_lock.synchronize { @last_profile = sample }
+            end
+            result
           end
         end
         link
@@ -125,7 +138,8 @@ module Wardite
       # stdin/stdout are private binary pipes. The worker only sees validated
       # START fields, module bytes and one Linux reply per WASI request.
       class Worker
-        def initialize(command, cache = nil)
+        def initialize(command, cache = nil, profile: nil)
+          @profile = profile
           @cache = cache
           @command = command
           @lock = Mutex.new
@@ -149,10 +163,13 @@ module Wardite
                  "PATH" => "#{File.dirname(RbConfig.ruby)}:/usr/bin:/bin"}
           env["WARDITE_UNKERNEL_WASI_CACHE"] = @cache.directory if @cache
           env["WARDITE_UNKERNEL_WASI_STATS"] = MemoryStats::CAPABILITY if block_given?
+          env["WARDITE_UNKERNEL_WASI_PROFILE"] = "phases-v1" if @profile
           mir_hit = false
+          @profile&.mark(:validate)
           pid = Process.spawn(env, [@command.first, @command.first], *@command.drop(1),
                               in: input, out: output, err: File::NULL, unsetenv_others: true,
                               close_others: true, rlimit_cpu: [60, 61])
+          @profile&.mark(:spawn)
           @lock.synchronize do
             raise EOFError if @cancelled
             @pid = pid
@@ -169,8 +186,14 @@ module Wardite
             raise KwWasi::ProtocolError, "short worker frame" unless payload&.bytesize == length
             # Private worker notification. Never forward it to the guest.
             if op.zero? && length.zero? && @cache
+              @profile&.mir_hit!
               @cache.mir_hit
               mir_hit = true
+              next
+            end
+            if op.zero? && @profile && length == 2
+              @profile.checkpoint(payload)
+              send_io.write("!")
               next
             end
             if op.zero? && block_given?
@@ -185,10 +208,11 @@ module Wardite
               next
             end
             if op == KwWasi::EXIT && length >= 4
+              @profile&.worker_exit
               return [payload.unpack1("V"), payload.byteslice(4..)]
             end
             raise KwWasi::ProtocolError, "bad worker request" unless op.between?(16, 44)
-            reply = link.exchange(op, payload)
+            reply = @profile ? @profile.exchange(link, op, payload) : link.exchange(op, payload)
             send_io.write([reply.bytesize].pack("V"), reply)
           end
         rescue SystemCallError
