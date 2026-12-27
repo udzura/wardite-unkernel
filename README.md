@@ -380,6 +380,7 @@ Older workers and early failures can return incomplete profiles with
 | `execute` | Entry to return, proc_exit or trap, including guest requests |
 | `exit` | Final runtime statistics and the worker EXIT frame |
 | `cleanup` | Closing pipes, reaping the worker and trimming cached files |
+| `sampling` | Time spent taking the four worker memory samples |
 
 The phases sum to `finished_ns - connected_ns`. The controller measures
 wall time including scheduling and pipe delays. The VM may defer code
@@ -389,6 +390,16 @@ request and reply payload bytes (including errno, excluding frame headers)
 and round-trip `wait_ns` for the guest exchange. These waits are **inside**
 execution for the bundled worker. Local WASI calls never reach the guest.
 No paths, arguments, environment or payload contents are retained.
+
+The controller samples the blocked child at `memory.before_load`,
+`after_decode`, `before_execute` and `after_execute`. The last sample
+precedes final statistics and teardown. Missing or inaccessible OS
+counters produce `nil`. Values are bytes, separate from logical VM counters.
+
+- macOS uses `proc_pid_rusage` for `rss_bytes`, `footprint_bytes` and
+  `peak_footprint_bytes` (lifetime maximum so far).
+- Linux uses `/proc/PID/status` for `rss_bytes` and `peak_rss_bytes`
+  (VmRSS and VmHWM). RSS and physical footprint have different accounting.
 
 ### Inspect WASI worker memory
 

@@ -192,7 +192,7 @@ module Wardite
               next
             end
             if op.zero? && @profile && length == 2
-              @profile.checkpoint(payload)
+              @profile.checkpoint(payload, pid)
               send_io.write("!")
               next
             end
