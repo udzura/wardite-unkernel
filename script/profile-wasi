@@ -1,0 +1,148 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "json"
+require "optparse"
+require "tmpdir"
+require_relative "../lib/wardite/unkernel"
+
+MODES = {none: false, transfer: :transfer, mir: :mir, both: true}.freeze
+CASES = {
+  "cpu" => ["escape.wasm", "96"], "proc" => ["proc.wasm"],
+  "padded" => ["padded.wasm", "96"], "empty" => ["escape.wasm", "0"],
+  "cpu-arm" => ["escape.elf", "96"], "proc-arm" => ["proc.elf"], "empty-arm" => ["escape.elf", "0"]
+}.freeze
+
+def compile
+  bytes = {}
+  Dir.mktmpdir do |dir|
+    %w[escape proc].each do |source|
+      file = File.expand_path("../test/wasi/#{source}.c", __dir__)
+      {"wasm" => "wasm32-wasi", "elf" => "aarch64-linux-musl"}.each do |ext, target|
+        name = "#{source}.#{ext}"
+        path = File.join(dir, name)
+        system("zig", "cc", "-target", target, "-mcpu=generic", "-O2", "-fno-vectorize",
+               "-fno-slp-vectorize", "-s", "-static", file, "-o", path, exception: true)
+        bytes[name] = File.binread(path)
+      end
+    end
+  end
+  # Empty custom section name plus padding. The executable code stays identical.
+  bytes["padded.wasm"] = bytes.fetch("escape.wasm") + "\x00\x80\x80\x40".b + ("\0" * (1 << 20))
+  bytes
+end
+
+def install(vm, programs)
+  programs.each do |name, bytes|
+    r = vm.exec("sh", "-ec", 'cat >"$1"; chmod 700 "$1"', "install", "/tmp/#{name}", stdin: bytes)
+    raise "install #{name}: #{r.stderr}" unless r.success?
+  end
+  # kwwasi bypasses file identities that have changed very recently.
+  raise "sleep failed" unless vm.exec("sleep", "3").success?
+end
+
+def valid_output?(workload, result)
+  return false unless result.success? && result.stderr.empty?
+
+  case workload
+  when /^proc/
+    return false unless result.stdout.match?(/\A\d+( \d+){6}\n\z/)
+    _, _, total, used, devices = result.stdout.split.map(&:to_i)
+    total.positive? && used <= total && devices.positive?
+  when /^empty/ then result.stdout == "0\n"
+  else result.stdout == "193487\n"
+  end
+end
+
+def check_cache(vm, before, mode, trial)
+  transfer = trial.positive? && %i[transfer both].include?(mode)
+  mir = trial.positive? && %i[mir both].include?(mode)
+  if before
+    after = vm.wasi_cache_stats
+    diff = %i[uploads transfer_hits mir_hits].map { |key| after.fetch(key) - before.fetch(key) }
+    raise "unexpected cache counters #{diff}" unless diff == [transfer ? 0 : 1, transfer ? 1 : 0, mir ? 1 : 0]
+  elsif mode != :none
+    raise "missing cache counters"
+  end
+  [transfer, mir]
+end
+
+def measure(vm, programs, workload, trial, round, mode, profiling)
+  file, *args = CASES.fetch(workload)
+  command = ["/tmp/#{file}", *args]
+  before = vm.wasi_cache_stats
+  start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)
+  result = vm.exec(*command)
+  stop = Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)
+  raise "#{workload}: #{result.inspect}" unless valid_output?(workload, result)
+
+  row = {round: round, cache: mode, profiled: profiling, workload: workload, trial: trial,
+         bytes: programs.fetch(file).bytesize, elapsed_ns: stop - start}
+  return row if file.end_with?(".elf")
+
+  hits = check_cache(vm, before, mode, trial)
+  trace = vm.wasi_last_profile
+  unless profiling
+    raise "unexpected profile" if trace
+    return row
+  end
+  raise "missing or stale profile" unless trace && trace[:complete] && trace[:status] == 0 &&
+    trace[:connected_ns] >= start && trace[:finished_ns] <= stop && trace[:wasm_bytes] == row[:bytes]
+  raise "unexpected cache flags" unless trace.values_at(:transfer_hit, :mir_hit) == hits
+  pre = trace[:connected_ns] - start
+  post = stop - trace[:finished_ns]
+  raise "inconsistent timing" unless pre + trace[:phases_ns].values.sum + post == row[:elapsed_ns]
+
+  row.merge(pre_connect_ns: pre, post_exit_ns: post, profile: trace)
+end
+
+def snapshot(vm, unspin)
+  data = vm.memory_stats.fetch(:kwwasi)
+  if unspin
+    physical = Unspin::HostMemory.sample(Unspin::VM::BINARY)
+    data[:vm] = physical&.except(:pid)
+  end
+  data
+end
+
+rounds = repeats = 5
+unspin = nil
+OptionParser.new do |p|
+  p.banner = "Usage: script/profile-wasi [--rounds N] [--repeat N] [--unspin DIR]"
+  p.on("--rounds N", Integer, "Fresh VM pairs per cache mode (5)") { |n| rounds = n }
+  p.on("--repeat N", Integer, "Repeated trials per workload after trial 0 (5)") { |n| repeats = n }
+  p.on("--unspin DIR", "Use this trusted source build of unspin-vm") { |dir| unspin = File.expand_path(dir) }
+end.parse!
+abort "expected positive counts and no positional arguments" unless rounds.positive? && repeats.positive? && ARGV.empty?
+
+STDOUT.sync = true
+options = {wasi: true}
+if unspin
+  require File.join(unspin, "lib/unspin/vm")
+  require File.join(unspin, "lib/unspin/host_memory")
+  ENV.update(Unspin::VM.environment)
+  options[:host_command] = Unspin::VM.host_command(Unspin::VM.prepare, "profile")
+  options[:wasi_command] = [Unspin::VM::BINARY, "--wasi-worker"]
+end
+programs = compile
+rounds.times do |round|
+  MODES.keys.rotate(round).each do |mode|
+    [false, true].rotate(round + MODES.keys.index(mode)).each do |profiling|
+      warn "round #{round + 1}/#{rounds}, cache=#{mode}, profile=#{profiling}"
+      Wardite::Unkernel.boot(**options, wasi_cache: MODES.fetch(mode), wasi_profile: profiling) do |vm|
+        install(vm, programs)
+        initial = snapshot(vm, unspin)
+        (0..repeats).each do |trial|
+          # Width zero shares a module with the CPU case. Only run it warm.
+          cases = trial.zero? ? CASES.keys.reject { |name| name.start_with?("empty") } : CASES.keys
+          cases.rotate(round + trial).each_with_index do |workload, i|
+            row = measure(vm, programs, workload, trial, round + 1, mode, profiling)
+            row[:initial] = initial if trial.zero? && i.zero?
+            row[:after] = snapshot(vm, unspin) if trial == repeats && i == cases.size - 1
+            puts JSON.generate(row)
+          end
+        end
+      end
+    end
+  end
+end
