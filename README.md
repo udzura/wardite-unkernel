@@ -410,6 +410,34 @@ counters produce `nil`. Values are bytes, separate from logical VM counters.
 - Linux uses `/proc/PID/status` for `rss_bytes` and `peak_rss_bytes`
   (VmRSS and VmHWM). RSS and physical footprint have different accounting.
 
+### Compare the native MIR JIT in WASI workers
+
+On Apple Silicon, use a Spinel build of the host and Zig. Use a fresh
+trusted guest with no other processes supplying module identities.
+Leave `WARDITE_MIR_JIT` and `WARDITE_TRACE` unset in the parent shell.
+
+```sh
+./script/profile-wasi-jit --trace >native.jsonl
+./script/profile-wasi-jit --rounds 4 --repeat 5 >samples.jsonl
+```
+
+Pass `--unspin /path/to/unspin` to both commands to use that checkout's
+`build/bin/unspin-vm` for the kernel and the workers. This comparison uses
+`Session#exec` over kwtty. It does not time the unspin CLI or resident agent.
+
+The driver crosses worker JIT off/on with MIR reuse off/on. Both settings
+reuse settled module uploads after the first invocation. Each timed
+condition starts two fresh VMs per round, one for wall time and one for
+phase and memory measurements. Both launch each worker via `/usr/bin/env`.
+The JIT setting applies only to the worker. The kernel and kwemu JITs
+stay off. Four rounds balance the order of the four conditions.
+
+Only `--trace` redirects worker stderr and counts native loop exits.
+It runs one first use and one repeat in a separate guest per condition.
+Check the function numbers as well as the counts. A library routine may
+run natively while the main loop stays interpreted. `jit_code_bytes`
+includes generated code even for loops that the command never enters.
+
 ### Inspect WASI worker memory
 
 Each WASI command runs in a short-lived process. A single poll can miss
