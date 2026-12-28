@@ -530,6 +530,66 @@ lookups finish before saving. Run `./script/test-restricted` for a local
 drop-to-restricted restore, denied connections and inbound TCP forwarding
 with an empty allowlist.
 
+### Resolve approved names and switch transports
+
+For the Alpine command API, `network_relay:` manages the guest DNS listener,
+host TCP proxies and snapshot handoff. Build the [companion Spinel guest
+agent](https://github.com/udzura/unspin-images/tree/2598ef46f75ea9aeacb9a54589c8f4aff04b3574/agent)
+with `script/build-guest unspin-agent`. Pass its path on the host. Use a
+trusted image and binary. The controller uploads the agent, checks the
+readback and launches its network subcommand as root.
+
+```ruby
+agent = "/path/to/unspin-images/build/unspin-agent"
+setup = { agent: agent, via: :vsock, allow: [["api.example.org", 443], ["build.example.org", 443]] }
+runtime = { agent: agent, via: :slirp, allow: [["api.example.org", 443]] }
+
+Wardite::Unkernel.boot(net: true, network_relay: setup) do |vm|
+  # Provision the builder here. The caller shuts it down immediately after saving.
+  vm.snapshot("ready", resume_network: false)
+end
+
+Wardite::Unkernel.boot(net: true, restore: "ready", network_relay: runtime) do |vm|
+  puts vm.exec("nslookup", "api.example.org").stdout
+end
+```
+
+Supply exact lowercase ASCII hostnames and integer TCP ports. An empty
+`allow: []` denies all outbound services. The relay owns `net_backend:`
+and `guest_forwards:`. Inbound `forwards:` require `via: :slirp`.
+
+- The guest uses `127.0.0.53:53` for both UDP and TCP. The host answers
+  single-question DNS messages over vsock port 1053 (4096 bytes maximum).
+  Approved IN A queries return a virtual address with zero TTL. AAAA
+  queries for those names get no records. Unknown names get NXDOMAIN.
+  No guest question is passed through to a public resolver.
+- With `:vsock`, Ethernet is dropped. The agent binds temporary addresses
+  on `lo` and forwards TCP over vsock port 1054. The host checks the
+  virtual address and port on each connection, including direct vsock
+  requests. The guest supports up to 256 listeners.
+- With `:slirp`, restricted libslirp maps each allowed pair to its own
+  private Unix listener on the host. Both transports use the same TCP
+  connector. It resolves the authorized name for each connection, rejects
+  special-use IPv4 results (including mixed public/private answers) and
+  connects to a checked numeric address. The payload passes through
+  unchanged. This controls TCP destinations only. It does not authenticate
+  TLS names or enforce HTTP Host headers on shared servers.
+- A trusted embedder can replace the connector with `connect:`, a callable
+  taking the authorized name and port and returning a connected stream.
+  That callback takes responsibility for upstream address checks.
+
+Snapshots require a new relay configuration at restore. Only the virtual
+address allocation survives in the manifest. Retired names keep their
+addresses reserved so cached IPs cannot reach a different service. The
+pool holds 223 distinct names over the lifetime of a snapshot lineage.
+A live save stops listeners and connections, removes temporary addresses
+and restarts the source on success or failure. Use `resume_network: false`
+only for a disposable source. Existing TCP connections do not migrate.
+
+Run `UNSPIN_AGENT=/absolute/path/to/unspin-agent ./script/test-network-relay`
+for a local test with two loopback origins and two restores. No public DNS
+or internet service is required.
+
 ## Display and input
 
 ```sh

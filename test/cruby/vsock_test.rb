@@ -114,3 +114,64 @@ class AsyncVsockTest < Minitest::Test
     refute writers.last.call("after shutdown")
   end
 end
+
+class VsockPipeTest < Minitest::Test
+  include Wardite::Unkernel
+
+  def setup
+    @sent = []
+    @mux = Vsock.new(3, 1024) { |packet| @sent << packet }
+    @mux.listen_pipe(1054) { |pipe| @pipe = pipe }
+    deliver(Vsock::REQUEST)
+  end
+
+  def deliver(op, data = "".b, ack: 0, flags: 0)
+    header = [3, 2, 4242, 1054, data.bytesize, 1, op, flags, 4, ack]
+    @mux.receive(header.pack(Vsock::HEADER) + data)
+  end
+
+  def last
+    @sent.last.unpack(Vsock::HEADER)
+  end
+
+  def test_worker_read_controls_credits_and_half_close
+    deliver(Vsock::DATA, "abcdef")
+    deliver(Vsock::QUERY)
+    assert_equal 0, last.last
+    assert_equal "ab", @pipe.readpartial(2)
+    deliver(Vsock::QUERY)
+    assert_equal 2, last.last
+    deliver(Vsock::SHUTDOWN, flags: 2)
+    assert_equal "cdef", @pipe.readpartial(32)
+    assert_raises(EOFError) { @pipe.readpartial(32) }
+    assert_equal 6, @pipe.write("abcdef")
+    assert_equal "abcd", @sent.last.byteslice(44..)
+    deliver(Vsock::CREDIT, ack: 4)
+    assert_equal "ef", @sent.last.byteslice(44..)
+    @pipe.close_write
+    assert_equal [Vsock::SHUTDOWN, 3], last[6, 2]
+  end
+
+  def test_unlisten_cancels_writes_and_removes_routes
+    @pipe.write("blocked")
+    old = @pipe
+    @mux.unlisten(1054)
+    assert_equal Vsock::RESET, last[6]
+    assert_raises(IOError) { old.write("late") }
+    assert_raises(EOFError) { old.readpartial(32) }
+    deliver(Vsock::REQUEST)
+    assert_equal Vsock::RESET, last[6]
+  end
+
+  def test_overflow_resets_only_the_requesting_stream
+    deliver(Vsock::DATA, "x" * (Vsock::WINDOW + 1))
+    assert_equal Vsock::RESET, last[6]
+    deliver(Vsock::REQUEST)
+    assert_equal Vsock::RESPONSE, last[6]
+    @mux.unlisten(1054)
+    @mux.listen(1054, pending_limit: 8) { Class.new { def feed(b) = b; def close(reason) = nil }.new }
+    deliver(Vsock::REQUEST)
+    deliver(Vsock::DATA, "too large")
+    assert_equal Vsock::RESET, last[6]
+  end
+end

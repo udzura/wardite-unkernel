@@ -31,6 +31,10 @@ module Wardite
         args = net == :loopback ? ["--loopback"] : []
         args << "--restricted" if backend == :restricted
         forwards.each { |host, guest| args.push("--forward", host.to_s, guest.to_s) }
+        append_guest_forwards(args, guest_forwards)
+      end
+
+      def append_guest_forwards(args, guest_forwards)
         guest_forwards.each do |endpoint, path|
           unless endpoint.is_a?(Array) && endpoint.size == 2 && endpoint[0].is_a?(String) && port?(endpoint[1])
             raise ArgumentError, "expected a virtual IPv4 address and TCP port"
