@@ -3,6 +3,7 @@
 require "timeout"
 require "io/nonblock"
 require_relative "disk"
+require_relative "kwnet"
 require_relative "tty"
 require_relative "vsock"
 require_relative "snapshot"
@@ -17,6 +18,7 @@ module Wardite
 
       def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false,
                      share_target: "/mnt/host", forwards: {}, kwnet_path: nil,
+                     net_backend: :slirp, guest_forwards: {},
                      display: false, pointer: :auto, host_cursor: false,
                      kwemu_jit: false, xkb_cache: false, commands: false, idle_gc: false,
                      wasi: false, wasi_cache: false, wasi_profile: false, wasi_command: nil,
@@ -52,13 +54,7 @@ module Wardite
         @share_target = share_target
         @net = net
         @kwnet_path = kwnet_path
-        unless forwards.is_a?(Hash) && forwards.all? { |host, guest_port|
-          [host, guest_port].all? { |port| port.is_a?(Integer) && port.between?(1, 65_535) }
-        }
-          raise ArgumentError, "expected TCP port mappings from host to guest"
-        end
-        raise ArgumentError, "TCP forwarding requires networking" if !net && !forwards.empty?
-        @forwards = forwards.dup
+        @network_args = Kwnet.arguments(net, net_backend, forwards, guest_forwards)
         @show_display = display
         @console = console || !console_io.nil?
         @console_io = console_io
@@ -287,13 +283,12 @@ module Wardite
         send_io.nonblock = false
         recv_io.nonblock = false
         features = []
-        if @net
+        # The device belongs to the snapshot. Its host backend is chosen
+        # afresh on each boot, before the VM can send its first frame.
+        features << "net" if @net
+        if @network_args
           require_relative "helper"
-          require_relative "kwnet"
-          features << "net"
-          args = @net == :loopback ? ["--loopback"] : []
-          @forwards.each { |host, guest| args.push("--forward", host.to_s, guest.to_s) }
-          @network = Helper.new("kwnet", "slirp >= 4.9", *args, executable: @kwnet_path) do |frame|
+          @network = Helper.new("kwnet", "slirp >= 4.9", *@network_args, executable: @kwnet_path) do |frame|
             deliver("N", frame) if @replies && @replies.size < 256
           end
         end
@@ -431,6 +426,7 @@ module Wardite
         when "F" then @display.show(body)
         when "D" then @display.show(body, delta: true)
         when "N"
+          return unless @network
           Kwnet.transmit(body) { |frame| @network.write(frame) }
         when "S"
           @vsock = Vsock.new(*body.unpack("V2")) { |packet| deliver("V", packet) }

@@ -26,6 +26,27 @@ class HelperTest < Minitest::Test
     end
   end
 
+  def test_restricted_mode_requires_acknowledgement_before_spawning_the_vm
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "kwnet")
+      marker = File.join(dir, "booted")
+      host = [RbConfig.ruby, "-e", 'File.write(ARGV.first, "started")', marker]
+      ["", "\0", "\0\0", "\0\0NO", "\0\0R1"].each do |reply|
+        File.write(path, "#!#{RbConfig.ruby}\nIO.for_fd(0, \"w\").syswrite(#{reply.dump})\n")
+        File.chmod(0o755, path)
+        vm = Wardite::Unkernel::Session.new(net: true, net_backend: :restricted,
+                                            kwnet_path: path, host_command: host)
+        if reply == "\0\0R1"
+          assert_equal 0, vm.run
+          assert File.exist?(marker)
+        else
+          assert_raises(IOError) { vm.run }
+          refute File.exist?(marker)
+        end
+      end
+    end
+  end
+
   def test_prebuilt_helper_without_sources_or_arguments
     Dir.mktmpdir do |dir|
       root = File.join(dir, "read only install")

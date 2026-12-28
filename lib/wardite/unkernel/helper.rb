@@ -48,12 +48,8 @@ module Wardite
         # there are no arguments and the install path contains spaces.
         @pid = Process.spawn([executable, name], *args, in: child)
         child.close
-        if name == "kwnet" && args.include?("--forward")
-          raise IOError, "kwnet setup timed out" unless IO.select([@socket], nil, nil, 10)
-          reply = @socket.read(2)
-          raise IOError, "kwnet closed before binding TCP ports" unless reply&.bytesize == 2
-          port = reply.unpack1("n")
-          raise IOError, "cannot bind TCP port 127.0.0.1:#{port}" unless port.zero?
+        if name == "kwnet" && (args.first == "--restricted" || args.include?("--forward"))
+          wait_for_network(args.first == "--restricted")
         end
         @receiver = Thread.new do
           while (head = @socket.read(2))
@@ -78,6 +74,30 @@ module Wardite
         end
         raise
       end
+
+      def setup_word(deadline)
+        reply = +"".b
+        while reply.bytesize < 2
+          left = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          raise IOError, "kwnet setup timed out" unless left > 0 && IO.select([@socket], nil, nil, left)
+          reply << @socket.readpartial(2 - reply.bytesize)
+        end
+        reply
+      rescue EOFError
+        raise IOError, "kwnet closed before completing network setup"
+      end
+
+      def wait_for_network(restricted)
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+        port = setup_word(deadline).unpack1("n")
+        raise IOError, "cannot bind TCP port 127.0.0.1:#{port}" unless port.zero?
+        # Even an empty policy needs a positive acknowledgement. An older
+        # helper's successful TCP bind alone is insufficient.
+        if restricted && setup_word(deadline) != "R1"
+          raise IOError, "kwnet did not confirm restricted mode"
+        end
+      end
+      private :setup_word, :wait_for_network
 
       def write(bytes)
         raise ArgumentError, "oversized packet" if bytes.bytesize > 65535
