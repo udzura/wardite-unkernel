@@ -412,16 +412,18 @@ counters produce `nil`. Values are bytes, separate from logical VM counters.
 
 ### Compare the native MIR JIT in WASI workers
 
-On Apple Silicon, use a Spinel build of the host and Zig. Use a fresh
-trusted guest with no other processes supplying module identities.
+See the [four-way comparison](docs/kwwasi-native-jit.md) for the timings,
+worker memory and the loop shapes that ran natively. To reproduce on Apple
+Silicon, use a Spinel build of the host, Zig and a trusted Alpine guest.
 Leave `WARDITE_MIR_JIT` and `WARDITE_TRACE` unset in the parent shell.
 
 ```sh
 ./script/profile-wasi-jit --trace >native.jsonl
 ./script/profile-wasi-jit --rounds 4 --repeat 5 >samples.jsonl
+./script/summarize-wasi-jit native.jsonl samples.jsonl >summary.tsv
 ```
 
-Pass `--unspin /path/to/unspin` to both commands to use that checkout's
+Pass `--unspin /path/to/unspin` to both profiling commands to use that checkout's
 `build/bin/unspin-vm` for the kernel and the workers. This comparison uses
 `Session#exec` over kwtty. It does not time the unspin CLI or resident agent.
 
