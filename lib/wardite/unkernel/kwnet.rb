@@ -7,6 +7,42 @@ module Wardite
     module Kwnet
       module_function
 
+      def port?(value)
+        value.is_a?(Integer) && value.between?(1, 65_535)
+      end
+
+      def arguments(net, backend, forwards, guest_forwards)
+        raise ArgumentError, "unknown network mode" unless [false, true, :loopback].include?(net)
+        raise ArgumentError, "unknown network backend" unless [:slirp, :restricted, :drop].include?(backend)
+        if backend != :slirp && net != true
+          raise ArgumentError, "restricted and drop backends require net: true"
+        end
+        unless forwards.is_a?(Hash) && forwards.all? { |host, guest| port?(host) && port?(guest) }
+          raise ArgumentError, "expected TCP port mappings from host to guest"
+        end
+        if (!net || backend == :drop) && !forwards.empty?
+          raise ArgumentError, "TCP forwarding requires a slirp backend"
+        end
+        unless guest_forwards.is_a?(Hash) && (guest_forwards.empty? || backend == :restricted)
+          raise ArgumentError, "guest_forwards requires the restricted backend"
+        end
+        return nil if !net || backend == :drop
+
+        args = net == :loopback ? ["--loopback"] : []
+        args << "--restricted" if backend == :restricted
+        forwards.each { |host, guest| args.push("--forward", host.to_s, guest.to_s) }
+        guest_forwards.each do |endpoint, path|
+          unless endpoint.is_a?(Array) && endpoint.size == 2 && endpoint[0].is_a?(String) && port?(endpoint[1])
+            raise ArgumentError, "expected a virtual IPv4 address and TCP port"
+          end
+          unless path.is_a?(String) && path.start_with?("/") && !path.include?("\0")
+            raise ArgumentError, "expected an absolute Unix socket path"
+          end
+          args.push("--guestfwd", endpoint[0].dup, endpoint[1].to_s, path.dup)
+        end
+        args
+      end
+
       def checksum(bytes)
         sum = bytes.unpack("n*").sum
         sum += bytes.getbyte(-1) << 8 if bytes.bytesize.odd?

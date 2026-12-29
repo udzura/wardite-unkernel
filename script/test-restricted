@@ -1,0 +1,122 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "socket"
+require "tmpdir"
+require "timeout"
+require_relative "../lib/wardite/unkernel"
+
+# Embedders can pass their VM command and prebuilt helper to the same test.
+def boot(**options, &block)
+  Wardite::Unkernel.boot(net: true, kwnet_path: ENV["KWNET_PATH"],
+                         host_command: ARGV.empty? ? nil : ARGV, **options, &block)
+end
+
+def check_registration(proxy)
+  port = TCPServer.open("127.0.0.1", 0) { |s| s.local_address.ip_port }
+  [["10.0.2.2", proxy], ["10.0.3.100", proxy], ["10.0.2.101", "#{proxy}.missing"]].each do |ip, path|
+    routes = {["10.0.2.100", 8080] => proxy, [ip, 8081] => path}
+    vm = Wardite::Unkernel::Session.new(net: true, net_backend: :restricted, guest_forwards: routes,
+                                       forwards: {port => 9000}, kwnet_path: ENV["KWNET_PATH"],
+                                       host_command: [RbConfig.ruby, "-e", "exit 0"])
+    begin
+      vm.run
+      raise "accepted invalid guest forward: #{ip} #{path}"
+    rescue IOError => e
+      raise unless e.message.include?("before completing network setup")
+    end
+    TCPServer.open("127.0.0.1", port) {} # An earlier binding must have been released.
+  end
+end
+
+def identity(vm)
+  result = vm.exec("cat", *%w[ifindex address mtu].map { |name| "/sys/class/net/eth0/#{name}" })
+  raise "missing eth0" unless result.success?
+  result.stdout
+end
+
+def denied(vm, ip, port)
+  result = vm.exec("nc", "-n", "-z", "-w", "6", ip, port.to_s, timeout: 15)
+  raise "expected denial for #{ip}:#{port}: #{result}" unless result.exitstatus == 1
+end
+
+def request(vm, proxy, ip, port)
+  worker = Thread.new do
+    Timeout.timeout(20) do
+      client = proxy.accept
+      raise "wrong request" unless client.gets.start_with?("GET /probe ")
+      while (line = client.gets) && line != "\r\n"
+      end
+      client.write("HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+    ensure
+      client&.close
+    end
+  end
+  reply = vm.exec("wget", "-T", "5", "-qO-", "http://#{ip}:#{port}/probe", timeout: 15)
+  raise "missing proxy response: #{reply}" unless reply.success? && reply.stdout == "OK"
+  worker.value
+ensure
+  worker&.kill&.join
+end
+
+Dir.mktmpdir("kwnet") do |dir|
+  snap = File.join(dir, "ready")
+  nic = boot(net_backend: :drop) do |vm|
+    # Give Linux a working on-link route even though no DHCP server answered.
+    setup = vm.exec("sh", "-ec", <<~SH, user: "0")
+      /usr/lib/kw/net wait 2>/dev/null || :
+      ip link set eth0 up
+      ip addr flush dev eth0
+      ip addr add 10.0.2.15/24 dev eth0
+    SH
+    raise "static address: #{setup}" unless setup.success?
+    ping = vm.exec("ping", "-c", "1", "-W", "1", "10.0.2.2", user: "0", timeout: 15)
+    raise "unexpected gateway response: #{ping}" unless ping.exitstatus == 1
+    # Let ARP finish before saving. An INCOMPLETE neighbor with its last
+    # probe already sent can fail the first connection after restore.
+    denied(vm, "10.0.2.100", 8080)
+    id = identity(vm)
+    vm.snapshot(snap)
+    id
+  end
+  puts "Ethernet dropped with eth0 and management vsock intact"
+
+  UNIXServer.open(File.join(dir, "proxy")) do |proxy|
+    check_registration(proxy.path)
+    puts "Failed registration releases earlier bindings"
+    TCPServer.open("127.0.0.1", 0) do |local|
+      routes = {["10.0.2.100", 8080] => proxy.path, ["10.0.2.101", 8081] => proxy.path}
+      boot(restore: snap, net_backend: :restricted, guest_forwards: routes) do |vm|
+        raise "NIC changed" unless identity(vm) == nic
+        request(vm, proxy, "10.0.2.100", 8080)
+        request(vm, proxy, "10.0.2.101", 8081)
+        denied(vm, "10.0.2.100", 8081)
+        denied(vm, "10.0.2.101", 8080)
+        denied(vm, "10.0.2.2", local.local_address.ip_port)
+        raise "unexpected connection" if IO.select([proxy, local], nil, nil, 0)
+      end
+    end
+  end
+  puts "Restored NIC, exact TCP guest forwards and host loopback isolation OK"
+end
+
+port = TCPServer.open("127.0.0.1", 0) { |s| s.local_address.ip_port }
+boot(net_backend: :restricted, forwards: {port => 9000}) do |vm|
+  raise "no DHCP address" unless vm.exec("ip", "-4", "addr", "show", "eth0").stdout.include?("10.0.2.15")
+  raise "unexpected DNS" if vm.exec("cat", "/etc/resolv.conf").stdout.include?("10.0.2.3")
+  denied(vm, "10.0.2.100", 8080)
+  denied(vm, "10.0.2.3", 53)
+  echo = Thread.new { vm.exec("nc", "-l", "-p", "9000", "-e", "/bin/cat", timeout: 40) }
+  Timeout.timeout(30) do
+    until vm.exec("netstat", "-lnt").stdout.include?(":9000 ")
+      raise "guest listener exited" unless echo.alive?
+      sleep 0.1
+    end
+    TCPSocket.open("127.0.0.1", port) do |client|
+      client.write("hello\n")
+      raise "missing reply" unless client.gets == "hello\n"
+    end
+    raise "echo failed" unless echo.value.success?
+  end
+end
+puts "Empty allowlist, DHCP without DNS and explicit inbound TCP forwarding OK"

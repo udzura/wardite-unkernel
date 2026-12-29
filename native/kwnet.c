@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <time.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <libslirp.h>
 
@@ -82,24 +84,48 @@ static int parse_port(const char *value) {
     return n >= 1 && n <= 65535 ? (int)n : -1;
 }
 
-// Only forwarding clients expect this preamble. A zero acknowledges all
-// bindings; otherwise report the first failed host port before any frames.
-static int forward_ports(Slirp *net, struct in_addr guest, int argc, char **argv) {
-    if (argc == 0) return 1;
+static int guest_forward(Slirp *net, const char *addr, const char *service, const char *path) {
+    struct in_addr ip;
+    struct stat st;
+    int port = parse_port(service);
+    if (inet_pton(AF_INET, addr, &ip) != 1 || port < 0) return 0;
+    // Keep virtual services above libslirp's aliases and DHCP pool.
+    uint32_t host = ntohl(ip.s_addr) & 255;
+    if (host < 32 || host == 255) return 0;
+    if (path[0] != '/' || strlen(path) >= sizeof(((struct sockaddr_un *)0)->sun_path) ||
+        lstat(path, &st) || !S_ISSOCK(st.st_mode)) return 0;
+    // libslirp checks the subnet and rejects duplicate address/port pairs.
+    return slirp_add_unix(net, path, &ip, port) == 0;
+}
+
+// Finish all bindings before acknowledging startup. A nonzero status
+// names a busy host port. Any other registration failure closes the socket.
+static int forward_ports(Slirp *net, const SlirpConfig *cfg, int argc, char **argv) {
+    if (!cfg->restricted && argc == 0) return 1;
     struct in_addr loopback = {.s_addr = htonl(INADDR_LOOPBACK)};
-    for (int i = 0; i < argc; i += 3) {
+    for (int i = 0; i < argc;) {
+        if (cfg->restricted && strcmp(argv[i], "--guestfwd") == 0) {
+            if (i + 3 >= argc || !guest_forward(net, argv[i + 1], argv[i + 2], argv[i + 3])) {
+                fprintf(stderr, "kwnet: cannot register guest forward\n");
+                return 0;
+            }
+            i += 4;
+            continue;
+        }
         if (i + 2 >= argc || strcmp(argv[i], "--forward") != 0) return 0;
         int from = parse_port(argv[i + 1]);
         int to = parse_port(argv[i + 2]);
         if (from < 0 || to < 0) return 0;
-        if (slirp_add_hostfwd(net, 0, loopback, from, guest, to) < 0) {
+        if (slirp_add_hostfwd(net, 0, loopback, from, cfg->vdhcp_start, to) < 0) {
             uint16_t failed = htons((uint16_t)from);
             transfer(&failed, sizeof(failed), 1);
             return 0;
         }
+        i += 3;
     }
-    uint16_t ready = 0;
-    return transfer(&ready, sizeof(ready), 1);
+    // Preserve the two-byte status for existing --forward clients.
+    char ready[] = "\0\0R1";
+    return transfer(ready, cfg->restricted ? 4 : 2, 1);
 }
 
 int main(int argc, char **argv) {
@@ -109,6 +135,10 @@ int main(int argc, char **argv) {
     cfg.disable_host_loopback = true;
     if (argc > 1 && strcmp(argv[1], "--loopback") == 0) {
         cfg.disable_host_loopback = false;
+        first++;
+    } else if (argc > 1 && strcmp(argv[1], "--restricted") == 0) {
+        cfg.restricted = 1;
+        cfg.disable_dns = true;
         first++;
     }
     inet_pton(AF_INET, "10.0.2.0", &cfg.vnetwork);
@@ -125,7 +155,7 @@ int main(int argc, char **argv) {
     };
     Slirp *net = slirp_new(&cfg, &callbacks, NULL);
     if (!net) return 1;
-    if (!forward_ports(net, cfg.vdhcp_start, argc - first, argv + first)) {
+    if (!forward_ports(net, &cfg, argc - first, argv + first)) {
         slirp_cleanup(net);
         return 1;
     }
