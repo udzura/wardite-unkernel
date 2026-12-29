@@ -1,0 +1,143 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "socket"
+require "tmpdir"
+require "timeout"
+require_relative "../lib/wardite/unkernel"
+
+# Use local proxies and the stock Alpine guest. There is no upstream DNS,
+# internet service or guest hosts entry involved in this test.
+def boot(via, routes, restore: nil, &block)
+  connect = ->(name, port) { TCPSocket.new("127.0.0.1", routes.fetch([name, port])) }
+  relay = {agent: ENV.fetch("UNSPIN_AGENT"), via: via, allow: routes.keys, connect: connect}
+  Wardite::Unkernel.boot(net: true, network_relay: relay, restore: restore,
+                         kwnet_path: ENV["KWNET_PATH"], host_command: ARGV.empty? ? nil : ARGV, &block)
+end
+
+def nic(vm)
+  result = vm.exec("sh", "-ec", <<~'SH')
+    cat /sys/class/net/eth0/ifindex /sys/class/net/eth0/address /sys/class/net/eth0/mtu
+    ip -4 addr show dev eth0 | grep 'inet '
+  SH
+  raise "missing NIC" unless result.success? && result.stdout.include?("10.0.2.15/24")
+  result.stdout
+end
+
+def lookup(vm, name, expected)
+  result = vm.exec("nslookup", name, timeout: 15)
+  found = expected ? result.success? && result.stdout.include?("Address: #{expected}\n") :
+                     !result.success? && result.stdout.include?("NXDOMAIN")
+  raise "DNS for #{name}: #{result}" unless found
+end
+
+def tcp_dns(vm)
+  wire = [123, 256, 1, 0, 0, 0].pack("n6") + "\x03api\x04test\0" + [1, 1].pack("n2")
+  result = vm.exec("nc", "-w", "2", "127.0.0.53", "53", stdin: [wire.bytesize].pack("n") + wire, timeout: 12)
+  data = result.stdout
+  unless data.unpack1("n") == data.bytesize - 2 && data.unpack1("@2n") == 123 &&
+         data.end_with?([10, 0, 2, 32].pack("C4"))
+    raise "DNS over TCP: #{result}"
+  end
+end
+
+def check_http(vm, endpoint, expected)
+  result = vm.exec("wget", "-T", "6", "-qO-", "http://#{endpoint}/probe", timeout: 20)
+  raise "failed HTTP #{endpoint}: #{result.stderr}" unless result.success? && result.stdout == expected
+end
+
+def denied(vm, ip, port)
+  result = vm.exec("nc", "-n", "-z", "-w", "5", ip, port.to_s, timeout: 15)
+  raise "unexpected access to #{ip}:#{port}" unless result.exitstatus == 1
+end
+
+def serve(proxy, body, events)
+  Thread.new do
+    loop do
+      client = proxy.accept
+      begin
+        Timeout.timeout(30) do
+          request = client.gets
+          while (line = client.gets) && line != "\r\n"
+          end
+          if request.start_with?("GET /hold ")
+            events << :started
+            client.read
+            events << :closed
+          else
+            client.write("HTTP/1.0 200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n", body)
+          end
+        end
+      ensure
+        client.close
+      end
+    end
+  end
+end
+
+Dir.mktmpdir("relay") do |dir|
+  snap = File.join(dir, "ready")
+  setup = TCPServer.new("127.0.0.1", 0)
+  runtime = TCPServer.new("127.0.0.1", 0)
+  events = Queue.new
+  large = (0..255).to_a.pack("C*") * 2048
+  servers = [serve(setup, large, events), serve(runtime, "runtime", events)]
+  routes = {["api.test", 8080] => setup.local_address.ip_port, ["build.test", 8080] => setup.local_address.ip_port}
+  identity = boot(:vsock, routes) do |vm|
+    id = nic(vm)
+    lookup(vm, "api.test", "10.0.2.32")
+    lookup(vm, "build.test", "10.0.2.33")
+    lookup(vm, "other.test", nil)
+    tcp_dns(vm)
+    check_http(vm, "api.test:8080", large)
+    puts "UDP/TCP DNS and large HTTP reply via vsock OK"
+    begin
+      vm.snapshot(dir)
+      raise "overwrote snapshot"
+    rescue Errno::EEXIST
+      lookup(vm, "api.test", "10.0.2.32")
+      check_http(vm, "api.test:8080", large)
+    end
+    hold = Thread.new { vm.exec("wget", "-T", "20", "-qO-", "http://api.test:8080/hold", timeout: 30) }
+    raise "missing connection" unless events.pop(timeout: 10) == :started
+    vm.snapshot(snap)
+    raise "live connection survived snapshot" unless events.pop(timeout: 10) == :closed && !hold.value.success?
+    check_http(vm, "api.test:8080", large)
+    puts "Active connection closed and source resumed after failed and successful saves"
+    id
+  end
+
+  begin
+    Wardite::Unkernel::Session.new(net: true, commands: true, restore: snap).start
+    raise "restored without a new policy"
+  rescue ArgumentError => e
+    raise unless e.message.include?("snapshot device mismatch")
+  end
+  boot(:slirp, {["api.test", 8080] => runtime.local_address.ip_port, ["new.test", 8080] => runtime.local_address.ip_port}, restore: snap) do |vm|
+    raise "NIC changed" unless nic(vm) == identity
+    raise "stale aliases" if vm.exec("ip", "-4", "addr", "show", "lo").stdout.include?("10.0.2.")
+    lookup(vm, "api.test", "10.0.2.32")
+    lookup(vm, "build.test", nil)
+    lookup(vm, "new.test", "10.0.2.34")
+    denied(vm, "10.0.2.33", 8080)
+    check_http(vm, "api.test:8080", "runtime")
+    vm.snapshot(File.join(dir, "nested"))
+    check_http(vm, "api.test:8080", "runtime")
+    puts "Restore 1: same address through slirp, retired name and cached IP denied"
+  end
+
+  boot(:vsock, {["api.test", 8081] => runtime.local_address.ip_port}, restore: snap) do |vm|
+    raise "NIC changed" unless nic(vm) == identity
+    tcp_dns(vm)
+    denied(vm, "10.0.2.32", 8080)
+    check_http(vm, "api.test:8081", "runtime")
+    vm.snapshot(File.join(dir, "end"), resume_network: false)
+    raise "stale listeners" if vm.exec("netstat", "-lnut").stdout.match?(/127\.0\.0\.53:53 |10\.0\.2\./)
+    raise "stale address" if vm.exec("ip", "-4", "addr", "show", "lo").stdout.include?("10.0.2.")
+    puts "Restore 2: fresh vsock listeners, old port denied, disposable source left offline"
+  end
+ensure
+  servers&.each { |thread| thread.kill.join }
+  setup&.close
+  runtime&.close
+end

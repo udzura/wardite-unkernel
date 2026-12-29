@@ -18,7 +18,7 @@ module Wardite
 
       def initialize(guest: "alpine", runtime: "spinel", console: false, data: nil, share: nil, net: false,
                      share_target: "/mnt/host", forwards: {}, kwnet_path: nil,
-                     net_backend: :slirp, guest_forwards: {},
+                     net_backend: :slirp, guest_forwards: {}, network_relay: nil,
                      display: false, pointer: :auto, host_cursor: false,
                      kwemu_jit: false, xkb_cache: false, commands: false, idle_gc: false,
                      wasi: false, wasi_cache: false, wasi_profile: false, wasi_command: nil,
@@ -54,6 +54,16 @@ module Wardite
         @share_target = share_target
         @net = net
         @kwnet_path = kwnet_path
+        unless network_relay.nil?
+          unless network_relay.is_a?(Hash) && net == true && commands && guest == "alpine" &&
+                 net_backend == :slirp && guest_forwards == {}
+            raise ArgumentError, "network_relay requires net: true and exclusive control of the Alpine backend"
+          end
+          require_relative "network_relay"
+          saved = @restore ? @restore.services.fetch("network_relay") : {}
+          @relay = NetworkRelay.new(saved, **network_relay)
+          net_backend = @relay.backend
+        end
         @network_args = Kwnet.arguments(net, net_backend, forwards, guest_forwards)
         @show_display = display
         @console = console || !console_io.nil?
@@ -116,8 +126,10 @@ module Wardite
           # R announces the restored transport. Wait for a real round trip
           # through kw_resume before the caller commits a replacement disk.
           raise IOError, "guest failed to resume" unless exec("/bin/true").success?
+          @relay&.start(self)
           return self
         end
+        @relay&.start(self)
         if @host_cursor
           script = File.read(File.join(ROOT, "guest/enable-host-cursor.sh"))
           result = exec("/bin/sh", "-ec", script, user: "0")
@@ -149,11 +161,16 @@ module Wardite
 
       # Snapshot a live session. An ID keeps late packets from a timed-out
       # request out of any subsequent capture.
-      def snapshot(path, metadata: {}, timeout: @timeout)
+      def snapshot(path, metadata: {}, timeout: @timeout, resume_network: true)
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+        return capture(path, metadata, deadline) unless @relay
+        @relay.snapshot(self, resume_network) { capture(path, metadata, deadline) }
+      end
+
+      def capture(path, metadata, deadline)
         # An EXIT can wake exec just before its final RESET passes through
         # the device pipe. Discard that cut and ask again behind the queued
         # packets. Never publish a mismatched stream or extend the deadline.
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
         attempts = 0
         begin
           attempts += 1
@@ -188,10 +205,11 @@ module Wardite
       def snapshot_devices
         raise ArgumentError, "snapshots require a command session without display" if !@commands || @show_display
         devices = {"guest" => @guest, "data" => !!@data, "net" => @net.to_s}
+        devices["network_relay"] = 1 if @relay
         devices["share"] = [File.expand_path(@share), @share_target] if @share
         devices
       end
-      private :snapshot_devices, :capture_once
+      private :snapshot_devices, :capture_once, :capture
 
       # The last finished worker, independent of the VM's memory stats.
       def wasi_last_profile
@@ -288,7 +306,9 @@ module Wardite
         features << "net" if @net
         if @network_args
           require_relative "helper"
-          @network = Helper.new("kwnet", "slirp >= 4.9", *@network_args, executable: @kwnet_path) do |frame|
+          args = @network_args.dup
+          Kwnet.append_guest_forwards(args, @relay.bind_proxies) if @relay
+          @network = Helper.new("kwnet", "slirp >= 4.9", *args, executable: @kwnet_path) do |frame|
             deliver("N", frame) if @replies && @replies.size < 256
           end
         end
@@ -352,6 +372,7 @@ module Wardite
         @network&.close
         @display&.close
         @vsock&.close
+        @relay&.close
         @wasi_server&.join
         @replies&.close
         if pid
@@ -383,6 +404,7 @@ module Wardite
           end
           raise IOError, bytes if tag == "T"
           request[:services]["commands"] = @vsock.snapshot_commands(bytes.unpack1("V"))
+          request[:services]["network_relay"] = @relay.addresses if @relay
           request[:services]["9p"] = @vsock.snapshot_service(NineP::PORT) if @root
           # No subsequent guest write can reach Disk until this returns.
           if @disk
@@ -433,6 +455,7 @@ module Wardite
           if @wasi_command
             @wasi_server = WasiServer.new(@vsock, @wasi_command, cache: @wasi_cache, profile: @wasi_profile)
           end
+          @relay&.attach(@vsock)
           @vsock.restore_commands(@restore.services.fetch("commands", [])) if @restore
           if @root
             @vsock.listen(NineP::PORT) { NineP.new(@root) }

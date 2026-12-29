@@ -15,7 +15,7 @@ module Wardite
       class Stream
         attr_reader :local, :remote
         attr_accessor :service, :window, :forwarded
-        attr_accessor :sent, :consumed, :advertised, :pending, :connected
+        attr_accessor :sent, :consumed, :advertised, :pending, :connected, :pending_limit
 
         def initialize(local, remote, service)
           @local, @remote, @service = local, remote, service
@@ -36,6 +36,72 @@ module Wardite
         end
       end
 
+      # A streaming service must not block the device pump on host I/O.
+      # Grant guest credit only as the worker drains its input. Block the
+      # worker (never the pump) when the guest cannot take another chunk.
+      class Pipe
+        def initialize(lock, stream, &send_data)
+          @lock, @stream, @send_data = lock, stream, send_data
+          @writable = ConditionVariable.new
+          @chunks = Queue.new
+          @queued = 0
+        end
+
+        # These callbacks run under the transport lock.
+        def feed(bytes)
+          return true if bytes.empty?
+          return false if @chunks.closed? || @queued + bytes.bytesize > WINDOW
+          @queued += bytes.bytesize
+          @chunks << bytes
+        end
+
+        def end_input = @chunks.close
+        def writable = @writable.signal
+
+        def close(_reason)
+          @closed = true
+          @chunks.close
+          @writable.signal
+          @on_close&.call
+        end
+
+        # Service-thread interface. An input half-close still permits replies.
+        def on_close(&action)
+          @lock.synchronize do
+            @on_close = action
+            action.call if @closed
+          end
+        end
+
+        def readpartial(limit)
+          chunk = @rest || @chunks.pop
+          @lock.synchronize do
+            raise EOFError if @closed || !chunk
+            @rest = chunk.bytesize > limit ? chunk.byteslice(limit..) : nil
+            chunk = chunk.byteslice(0, limit) if @rest
+            @queued -= chunk.bytesize
+            @send_data.call(:credit, chunk.bytesize)
+            chunk
+          end
+        end
+
+        def write(bytes)
+          @lock.synchronize do
+            @writable.wait(@lock) until @closed || @stream.pending.empty?
+            raise IOError, "closed vsock stream" if @closed
+            @send_data.call(:write, bytes)
+            bytes.bytesize
+          end
+        end
+
+        def close_write
+          @lock.synchronize do
+            @writable.wait(@lock) until @closed || @stream.pending.empty?
+            @send_data.call(:write, nil) unless @closed
+          end
+        end
+      end
+
       def initialize(cid, max, &send_packet)
         raise "unsupported kwvsock configuration" unless cid == 3 && max > 44
         @payload = [max - 44, 16_384].min
@@ -48,8 +114,13 @@ module Wardite
         @closed = false
       end
 
-      def listen(port, &factory)
-        @lock.synchronize { @listeners[port] = -> (_stream) { factory.call } }
+      def listen(port, pending_limit: nil, &factory)
+        @lock.synchronize do
+          @listeners[port] = lambda do |stream|
+            stream.pending_limit = pending_limit
+            factory.call
+          end
+        end
       end
 
       # The writer may run on a service thread after feed returns. Never
@@ -57,6 +128,37 @@ module Wardite
       def listen_async(port, &factory)
         @lock.synchronize do
           @listeners[port] = -> (stream) { factory.call(-> (bytes) { write(stream, bytes) }) }
+        end
+      end
+
+      def listen_pipe(port, &factory)
+        @lock.synchronize do
+          @listeners[port] = lambda do |stream|
+            pipe = Pipe.new(@lock, stream) do |op, value|
+              if op == :credit
+                stream.consumed = (stream.consumed + value) & MASK
+                emit(stream, CREDIT) if ((stream.consumed - stream.advertised) & MASK) >= WINDOW / 2
+              elsif value
+                stream.pending << value
+                flush(stream)
+              else
+                emit(stream, SHUTDOWN, "".b, 3)
+              end
+            end
+            factory.call(pipe) == false ? nil : pipe
+          end
+        end
+      end
+
+      def unlisten(port)
+        @lock.synchronize do
+          @listeners.delete(port)
+          @streams.delete_if do |_, stream|
+            next false unless stream.local == port
+            emit(stream, RESET)
+            stream.service.close(:closed)
+            true
+          end
         end
       end
 
@@ -145,6 +247,11 @@ module Wardite
           if !stream && op == REQUEST && @listeners[local] && @streams.size < 64
             @streams[key] = stream = Stream.new(local, remote, nil)
             stream.service = @listeners.fetch(local).call(stream)
+            unless stream.service
+              @streams.delete(key)
+              emit(stream, RESET)
+              return
+            end
             stream.window, stream.forwarded = window, forwarded
             stream.connected = true
             emit(stream, RESPONSE)
@@ -157,6 +264,10 @@ module Wardite
           case op
           when RESET, SHUTDOWN
             return if op == SHUTDOWN && flags.zero?
+            if op == SHUTDOWN && flags == 2 && stream.service.is_a?(Pipe)
+              stream.service.end_input
+              return
+            end
             @streams.delete(key)
             emit(stream, RESET) if op == SHUTDOWN
             stream.service.close(stream.connected ? :closed : :refused)
@@ -167,15 +278,17 @@ module Wardite
             stream.pending << stream.service.open
           when DATA
             raise IOError, "vsock data before connect" unless stream.connected
-            stream.pending << stream.service.feed(packet.byteslice(44..))
-            stream.consumed = (stream.consumed + length) & MASK
+            if stream.service.is_a?(Pipe)
+              return reset(key, stream) unless stream.service.feed(packet.byteslice(44..))
+            else
+              stream.pending << stream.service.feed(packet.byteslice(44..))
+              return reset(key, stream) if stream.pending_limit && stream.pending.bytesize > stream.pending_limit
+              stream.consumed = (stream.consumed + length) & MASK
+            end
           when QUERY, CREDIT
             # Every packet carries the peer's current window.
           else
-            emit(stream, RESET)
-            @streams.delete(key)
-            stream.service.close(:closed)
-            return
+            return reset(key, stream)
           end
           stream.window, stream.forwarded = window, forwarded
           flush(stream)
@@ -188,6 +301,12 @@ module Wardite
       end
 
       private
+
+      def reset(key, stream)
+        emit(stream, RESET)
+        @streams.delete(key)
+        stream.service.close(:closed)
+      end
 
       def write(stream, bytes)
         @lock.synchronize do
@@ -207,11 +326,12 @@ module Wardite
           stream.sent = (stream.sent + chunk.bytesize) & MASK
           available -= chunk.bytesize
         end
+        stream.service.writable if stream.pending.empty? && stream.service.is_a?(Pipe)
       end
 
-      def emit(stream, op, bytes = "".b)
+      def emit(stream, op, bytes = "".b, flags = 0)
         stream.advertised = stream.consumed
-        header = [2, 3, stream.local, stream.remote, bytes.bytesize, 1, op, 0, WINDOW, stream.consumed]
+        header = [2, 3, stream.local, stream.remote, bytes.bytesize, 1, op, flags, WINDOW, stream.consumed]
         @send_packet.call(header.pack(HEADER) + bytes)
         @packets = (@packets + 1) & MASK
       end
