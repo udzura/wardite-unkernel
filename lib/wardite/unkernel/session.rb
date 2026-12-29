@@ -22,8 +22,22 @@ module Wardite
                      display: false, pointer: :auto, host_cursor: false,
                      kwemu_jit: false, xkb_cache: false, commands: false, idle_gc: false,
                      wasi: false, wasi_cache: false, wasi_profile: false, wasi_command: nil,
-                     restore: nil, timeout: 600, log: File::NULL, host_command: nil, console_io: nil)
-        raise ArgumentError, "unknown guest" unless %w[base alpine].include?(guest)
+                     restore: nil, timeout: 600, log: File::NULL, host_command: nil, console_io: nil,
+                     root_check: nil)
+        raise ArgumentError, "unknown guest" unless %w[base alpine distro].include?(guest)
+        if guest == "distro"
+          unless host_command && commands && !display && root_check.respond_to?(:call)
+            raise ArgumentError, "distro requires host_command, commands, root_check and no display"
+          end
+          # Device services are attached before the first kwtty round trip.
+          # Keep them out of the checked boot path until they can be gated too.
+          if share || net || wasi || data
+            raise ArgumentError, "distro requires an isolated session without share, net, WASI or data"
+          end
+        elsif root_check
+          raise ArgumentError, "root_check requires distro"
+        end
+        @root_check = root_check
         raise ArgumentError, "unknown runtime" unless %w[spinel cruby yjit].include?(runtime)
         raise ArgumentError, "XKB cache requires Alpine" if xkb_cache && guest != "alpine"
         @xkb_cache = xkb_cache
@@ -126,10 +140,12 @@ module Wardite
           # R announces the restored transport. Wait for a real round trip
           # through kw_resume before the caller commits a replacement disk.
           raise IOError, "guest failed to resume" unless exec("/bin/true").success?
-          @relay&.start(self)
-          return self
         end
+        # A ready transport can also belong to the unkernel rescue shell.
+        # Validate both fresh and resumed sessions before returning control.
+        raise IOError, "guest root check failed" if @root_check && @root_check.call(self) != true
         @relay&.start(self)
+        return self if @restore
         if @host_cursor
           script = File.read(File.join(ROOT, "guest/enable-host-cursor.sh"))
           result = exec("/bin/sh", "-ec", script, user: "0")
