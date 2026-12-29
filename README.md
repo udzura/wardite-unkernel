@@ -64,6 +64,20 @@ The VM reads `WARDITE_UNKERNEL_DEVICES` and `WARDITE_UNKERNEL_EXEC` as shown
 in the wrapper. Device packets use descriptors 3 and 4. A session started by
 `Wardite::Unkernel.boot` exposes commands over vsock and `alive?` for monitoring.
 
+For a custom root disk, pass `guest: "distro"`, `host_command:` and a
+`root_check:` callable to `Wardite::Unkernel.boot`. The callable receives
+the session after transport readiness on a fresh boot or after the resume
+round trip. Use `vm.exec` to inspect `/run/kw-base` and the mounted root.
+Return `true` only for the expected image. Any other result or an exception
+stops the VM before control reaches the boot block. The transport can also
+be ready in unkernel's rescue shell.
+
+Distro sessions currently run headless with no data disk, share, network
+or WASI service. These services would otherwise become available before
+the check. A snapshot records `distro` as its guest, so restoring one
+requires the same profile and a fresh check. The caller is responsible
+for checking the actual disk and kernel bytes before launch.
+
 Run `spin test` for the package entry point, `./script/test-unit` for the CRuby
 tests and `./script/test-embed` for two boots in one standalone application.
 The existing `./run` command builds its own pinned toolchain independently.
