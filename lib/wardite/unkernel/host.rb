@@ -80,30 +80,40 @@ module Wardite
 
       # @rbs vm: Wardite::Efflorescence::VM
       def run(vm)
-        parked = {} #: Hash[Integer, Wardite::Efflorescence::Task]
-        current = vm.task(@restoring ? "kw_resume" : "_start", [])
+        schedule(vm, vm.task(@restoring ? "kw_resume" : "_start", []))
+      end
+
+      # A suspended task belongs to the host thread that started it.
+      def drop_stack(task)
+        saved = @parked.delete(task)
+        saved.discard if saved
+        nil
+      end
+
+      def schedule(vm, current)
+        @parked = {} #: Hash[Integer, Wardite::Efflorescence::Task]
         loop do
           current.resume
           break if @finished
           raise "task returned" unless current.alive?
           if @dead == 0
-            parked[@prev] = current
+            @parked[@prev] = current
           else
             current.discard
           end
-          saved = parked.delete(@target)
           if @fresh != 0
-            saved.discard if saved
+            drop_stack(@target)
             @forks += 1
             current = vm.task("ret_from_fork", [@prev, @target])
           else
-            current = saved || raise("missing task #{@target}")
+            current = @parked.delete(@target) || raise("missing task #{@target}")
           end
         end
         @status
       ensure
         current.discard if current
-        parked.each_value { |task| task.discard }
+        @parked.each_value { |task| task.discard }
+        @parked.clear
       end
 
       # The bundled initramfs is the only accessible file. fd 3 is /, fd 4 is initrd.
@@ -203,9 +213,7 @@ module Wardite
                 timeout = idle.before_wait(timeout, readers)
               end
             end
-            if readers.empty?
-              sleep(timeout) if timeout > 0
-            elsif IO.select(readers, nil, nil, timeout)
+            if wait_for_events(readers, timeout)
               woke = true
               link.pump(m) if link
               if console && IO.select([STDIN], nil, nil, 0.0)
@@ -229,6 +237,14 @@ module Wardite
         end
         m.write_bytes(dst, [1].pack("V"))
         0
+      end
+
+      def wait_for_events(readers, timeout)
+        if readers.empty?
+          sleep(timeout) if timeout > 0
+          return false
+        end
+        !!IO.select(readers, nil, nil, timeout)
       end
 
       # @rbs ins: Wardite::Instance
@@ -298,6 +314,10 @@ module Wardite
         0
       end
 
+      def kernel_memory
+        Wardite::Memory.new(MachineState::PAGES, MachineState::PAGES)
+      end
+
       # @rbs info: Wardite::ModuleInfo
       def imports(info)
         @initrd = info.custom_sections.fetch("unkernel.initrd").fetch(0)
@@ -308,7 +328,7 @@ module Wardite
         end
         host = self
         env = Wardite::HashModule.new({})
-        env.memories[:memory] = Wardite::Memory.new(MachineState::PAGES, MachineState::PAGES)
+        env.memories[:memory] = kernel_memory
         uk = Wardite::HashModule.new({})
         info.function_imports.each do |mod, name, params, results|
           next unless mod == "unkernel"
