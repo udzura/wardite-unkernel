@@ -11,6 +11,7 @@ module Wardite
       attr_reader :size, :reader, :frame_pending, :vsock_packets
       attr_accessor :irq, :snapshot_id
       attr_writer :memory_stats #: MemoryStats?
+      attr_writer :irq_access
 
       # @rbs @pending: Hash[Integer, Array[Integer]]
       # @rbs @done: Array[Integer]
@@ -200,7 +201,13 @@ module Wardite
 
       # @rbs m: Wardite::Memory
       def raise_irq(m, bit)
-        m.write_bytes(@irq, [m.read_u32(@irq) | (1 << bit)].pack("V"))
+        if (access = @irq_access)
+          # CPU 1 may be raising an IPI in this word at the same time.
+          site = Wardite::Efflorescence::AtomicSite.new(Wardite::Efflorescence::AtomicSite::OR, 0, 0, [0, 1])
+          access.atomic(site, [@irq, 1 << bit])
+        else
+          m.write_bytes(@irq, [m.read_u32(@irq) | (1 << bit)].pack("V"))
+        end
       end
 
       # @rbs m: Wardite::Memory
