@@ -82,6 +82,31 @@ Run `spin test` for the package entry point, `./script/test-unit` for the CRuby
 tests and `./script/test-embed` for two boots in one standalone application.
 The existing `./run` command builds its own pinned toolchain independently.
 
+## Two-CPU host
+
+The optional [SMP host](lib/wardite/unkernel/smp_host.rb) on `main` boots
+`unkernel-smp.wasm` with two CPUs. This needs a Wardite build with shared
+memory and Wasm atomics. For Spinel, set `SPINEL_WORKERS=2` before starting
+the first thread. A spin application can select the host explicitly.
+
+```ruby
+require "lib/wardite/unkernel/smp_host"
+
+host = Wardite::Unkernel::SmpHost.new(console: false, input: "cat /sys/devices/system/cpu/online\npoweroff -f\n")
+exit host.boot("build/images/unkernel-smp.wasm")
+```
+
+Each CPU runs its own Wardite instance and task scheduler on a host thread.
+They share 128 MiB of linear memory. CPU 0 owns device I/O. A notification
+on its interrupt word wakes the host even while it waits for device input.
+Either CPU can write the login prompt or power off the guest. Use a fresh
+boot with kwemu JIT off. Snapshot and resume are unsupported, and runtime
+memory statistics describe CPU 0 only.
+
+The host tests use the Wardite library directly. From this checkout, run
+`ruby -I../wardite/lib -e 'Dir["test/smp/*_test.rb"].sort.each { |f| require_relative f }'`
+with the path to a compatible Wardite checkout.
+
 ## Inspect VM memory
 
 Run this from the checkout with `ruby -Ilib`. The controller asks the VM
@@ -782,7 +807,7 @@ The standard Wardite CLI does not provide the kernel-specific imports. [The host
 
 The [reference host](https://github.com/pithings/unkernel/blob/8c60aa603a3e57e385b2abc7217702faf9a6cf81/js/core/kernel.ts#L1267-L1293) switches tasks with JavaScript Promise Integration. Here, each task runs in a Ruby `Fiber` on the same Wardite instance. `wasm_switch_to` parks the current fiber. The host resumes an existing task or starts one at `ret_from_fork`.
 
-This is a single-CPU experiment with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Use a data disk to keep files across cold boots or [save a session](#save-and-resume-a-session) to resume its running processes. SMP, audio, physical devices and the Wardite JIT are disabled or unsupported. The host implements only the interfaces exercised by these guests.
+The default host runs one CPU with 128 MiB of guest RAM. Alpine uses synchronous read-only block I/O. Use a data disk to keep files across cold boots or [save a session](#save-and-resume-a-session) to resume its running processes. The [two-CPU host](#two-cpu-host) is opt-in. Audio, physical devices and the Wardite JIT are disabled or unsupported. The host implements only the interfaces exercised by these guests.
 
 ## Pinned inputs and license
 
